@@ -251,7 +251,9 @@ public class AttachmentParserRegistry {
 - **metadata：** `pages` → 总页数
 - **核心逻辑：**
   ```java
-  try (PDDocument doc = PDDocument.load(content)) {
+  import org.apache.pdfbox.Loader;
+  // PDFBox 3.x: PDDocument.load() was removed; use Loader.loadPDF()
+  try (PDDocument doc = Loader.loadPDF(content)) {
       PDFTextStripper stripper = new PDFTextStripper();
       StringBuilder sb = new StringBuilder();
       int pages = doc.getNumberOfPages();
@@ -276,6 +278,8 @@ public class AttachmentParserRegistry {
 - **metadata：** `sheets` → sheet 数量，`sheetNames` → 逗号分隔的 sheet 名
 - **核心逻辑：**
   ```java
+  // Security: limit ZIP inflation ratio to prevent decompression bombs
+  org.apache.poi.openxml4j.util.ZipSecureFile.setMinInflateRatio(0.01);
   try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(content))) {
       StringBuilder sb = new StringBuilder();
       List<String> names = new ArrayList<>();
@@ -311,14 +315,19 @@ public class AttachmentParserRegistry {
 - **metadata：** `paragraphs` → 段落数，`tables` → 表格数
 - **核心逻辑：**
   ```java
+  // Security: limit ZIP inflation ratio to prevent decompression bombs
+  // (default 0.01 = 1% ratio; a 10MB ZIP can expand to at most ~1GB)
+  org.apache.poi.openxml4j.util.ZipSecureFile.setMinInflateRatio(0.01);
   try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(content))) {
       StringBuilder sb = new StringBuilder();
-      for (XWPFParagraph p : doc.getParagraphs()) {
-          sb.append(p.getText()).append("\n");
-      }
-      for (XWPFTable table : doc.getTables()) {
-          sb.append("\n");
-          appendMarkdownTable(sb, table);
+      // Use getBodyElements() to preserve document order (paragraphs + tables interleaved)
+      for (IBodyElement element : doc.getBodyElements()) {
+          if (element instanceof XWPFParagraph p) {
+              sb.append(p.getText()).append("\n");
+          } else if (element instanceof XWPFTable table) {
+              sb.append("\n");
+              appendMarkdownTable(sb, table);
+          }
       }
       return new ParserResult(sb.toString().trim(), false,
           Map.of("paragraphs", String.valueOf(doc.getParagraphs().size()),
@@ -336,11 +345,13 @@ public class AttachmentParserRegistry {
   ```java
   Document doc = Jsoup.parse(new ByteArrayInputStream(content), "UTF-8", "");
   String title = doc.title();
-  // 移除 script/style 标签
+  // 移除 script/style 等无关标签
   doc.select("script, style, nav, footer, header").remove();
+  // 在块级元素后插入换行，保留段落结构
+  doc.select("p, div, h1, h2, h3, h4, h5, h6, li, tr, br").append("\n");
   String text = doc.body() != null ? doc.body().text() : doc.text();
-  // 段落间用 \n\n 分隔
-  String formatted = text.replaceAll("\\s{2,}", "\n\n").trim();
+  // 清理多余空行
+  String formatted = text.replaceAll("\\n{3,}", "\n\n").trim();
   Map<String, String> meta = title.isEmpty() ? Map.of() : Map.of("title", title);
   return new ParserResult(formatted, false, meta);
   ```
@@ -377,7 +388,10 @@ public ChatController(
 
 ### 6.2 buildUserMessage 改造
 
+> **⚠️ 方法签名变更：** 现有 `buildUserMessage` 为 `private static` 方法。改造后需调用实例字段 `parserRegistry`，因此必须去掉 `static` 修饰符，变为实例方法。所有调用方（`executeChat`）已经是实例方法，无需额外调整。
+
 ```java
+// 去掉 static 修饰符，因为需要访问实例字段 parserRegistry
 private Msg buildUserMessage(String text, List<AttachmentPayload> attachments) {
     if (attachments == null || attachments.isEmpty()) {
         return Msg.builder().role(MsgRole.USER).textContent(text).build();
@@ -496,6 +510,28 @@ public class AttachmentParserConfig {
 | 解析结果为空（如扫描 PDF） | 跳过 TextBlock，保留 DataBlock |
 | 内容超出 budget | 截断并标注 `truncated=true`，header 提示用户 |
 | base64 解码失败 | 在 `buildUserMessage` 外层 catch，跳过该附件 |
+
+---
+
+## 8.1 安全考虑
+
+### 8.1.1 ZIP 解压炸弹（DOCX/XLSX）
+
+DOCX 和 XLSX 本质是 ZIP 文件。恶意 ZIP 可能包含高压缩比内容（如 10MB ZIP 解压为 10GB）。
+
+**缓解措施：** POI 的 `ZipSecureFile.setMinInflateRatio(0.01)` 已在各 Parser 实现中调用，限制解压比例为 1%（即 10MB ZIP 最多解压为 1GB）。该值为 POI 默认值，显式声明以增强可读性。
+
+### 8.1.2 XML 实体扩展（XXE）
+
+POI 内部使用 SAX 解析 XML，默认禁用外部实体。POI 5.x 已内置 XXE 防护（`SecureSAXParserFactory`），无需额外配置。但应在测试中验证恶意 XML 不会触发文件读取或 SSRF。
+
+### 8.1.3 恶意 PDF
+
+PDFBox 对畸形 PDF 有一定容错能力，但极端情况可能导致长时间处理或 OOM。当前方案接受此风险（单用户本地工具），未来可通过 `Future.get(timeout)` 增加超时保护。
+
+### 8.1.4 文件大小限制
+
+前端已有 10MB 单文件限制，后端 WebFlux `max-in-memory-size: 50MB`，双重保护。解析过程在内存中操作，不会写入磁盘临时文件。
 
 ---
 

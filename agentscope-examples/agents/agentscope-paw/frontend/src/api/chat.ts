@@ -1,6 +1,18 @@
+/** Inline base64 attachment matching the backend AttachmentPayload record. */
+export interface AttachmentPayload {
+  /** Human-readable file name, e.g. "screenshot.png" */
+  name: string;
+  /** MIME type, e.g. "image/png", "text/plain" */
+  mediaType: string;
+  /** Base64-encoded file content (no data: URI prefix) */
+  data: string;
+}
+
 export interface ChatRequest {
   message: string;
   sessionKey?: string;
+  /** Optional inline base64 attachments (images or files) */
+  attachments?: AttachmentPayload[];
 }
 
 export interface ChatEvent {

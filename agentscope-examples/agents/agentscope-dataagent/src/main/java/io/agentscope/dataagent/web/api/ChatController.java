@@ -149,7 +149,7 @@ public class ChatController {
      */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(
-            @PathVariable String agentId, @RequestBody ChatRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         AgentDefinition def = guard.require(userId, agentId, Tier.RUN);
         // If the caller did not pin a conversation, mint one server-side so the gateKey stays
@@ -242,8 +242,8 @@ public class ChatController {
      */
     @GetMapping("/session")
     public Mono<CurrentSessionResponse> currentSession(
-            @PathVariable String agentId,
-            @org.springframework.web.bind.annotation.RequestParam(required = false)
+            @PathVariable("agentId") String agentId,
+            @org.springframework.web.bind.annotation.RequestParam(name = "sessionKey", required = false)
                     String sessionKey,
             Authentication auth) {
         String userId = (String) auth.getPrincipal();
@@ -264,7 +264,7 @@ public class ChatController {
     /** Synchronous (non-streaming) chat. Blocks until the agent produces a reply. */
     @PostMapping("/send")
     public Mono<ChatResponse> send(
-            @PathVariable String agentId, @RequestBody ChatRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         AgentDefinition def = guard.require(userId, agentId, Tier.RUN);
         String conversationId = normalizedConversationId(req.sessionKey());

@@ -106,7 +106,7 @@ public class ChatController {
     /** SSE streaming endpoint. */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(
-            @PathVariable String agentId, @RequestBody ChatRequest req) {
+            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
         CommandResult cmd = handleSlashCommand(agentId, req.message());
         if (cmd != null) {
             return Flux.just(
@@ -168,7 +168,7 @@ public class ChatController {
 
     /** Returns the current session key for {@code agentId}, used by the UI on mount. */
     @GetMapping("/session")
-    public Mono<CurrentSessionResponse> currentSession(@PathVariable String agentId) {
+    public Mono<CurrentSessionResponse> currentSession(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () -> {
                     String gateKey = resolveGateKey(agentId);
@@ -185,7 +185,7 @@ public class ChatController {
 
     /** Synchronous (non-streaming) chat. Blocks until the agent produces a reply. */
     @PostMapping("/send")
-    public Mono<ChatResponse> send(@PathVariable String agentId, @RequestBody ChatRequest req) {
+    public Mono<ChatResponse> send(@PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
         CommandResult cmd = handleSlashCommand(agentId, req.message());
         if (cmd != null) {
             return Mono.just(new ChatResponse(cmd.message, null));

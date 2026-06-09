@@ -141,7 +141,7 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @GetMapping("/active")
-    public Mono<ActiveToolsResponse> active(@PathVariable String agentId) {
+    public Mono<ActiveToolsResponse> active(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () -> {
                     Path ws = resolveWorkspace(agentId);
@@ -218,13 +218,13 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @GetMapping("/config")
-    public Mono<ToolsConfig> getConfig(@PathVariable String agentId) {
+    public Mono<ToolsConfig> getConfig(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(() -> readConfigOrEmpty(resolveWorkspace(agentId)));
     }
 
     @PutMapping("/config")
     public Mono<ToolsConfig> putConfig(
-            @PathVariable String agentId, @RequestBody ToolsConfig body) {
+            @PathVariable("agentId") String agentId, @RequestBody ToolsConfig body) {
         return Mono.fromCallable(
                 () -> {
                     if (body == null) {
@@ -339,14 +339,14 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @GetMapping("/catalog/builtins")
-    public Mono<List<BuiltinToolInfo>> catalogBuiltins(@PathVariable String agentId) {
+    public Mono<List<BuiltinToolInfo>> catalogBuiltins(@PathVariable("agentId") String agentId) {
         // agentId is unused; kept for URL symmetry with other endpoints (and to allow a future
         // per-agent built-in pruning if the harness ever exposes one).
         return Mono.just(BUILTIN_TOOLS);
     }
 
     @GetMapping("/catalog/mcp-servers")
-    public Mono<List<McpCatalogEntry>> catalogMcpServers(@PathVariable String agentId) {
+    public Mono<List<McpCatalogEntry>> catalogMcpServers(@PathVariable("agentId") String agentId) {
         return Mono.just(mcpCatalog);
     }
 

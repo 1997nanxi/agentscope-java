@@ -21,6 +21,7 @@ import io.agentscope.builder.web.toolbus.ToolEventBus;
 import io.agentscope.builder.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.DashScopeChatModel;
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.OpenAIChatModel;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.InMemoryAgentStateStore;
 import io.agentscope.harness.agent.IsolationScope;
@@ -36,6 +37,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
 import javax.sql.DataSource;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -73,10 +75,13 @@ import org.springframework.context.annotation.Configuration;
  * <ol>
  *   <li>If a {@link Model} Spring Bean is already present (provided by another
  *       {@code @Configuration}), it is used as-is.
+ *   <li>Otherwise, if {@code builder.openai.api-key} is set, an {@link OpenAIChatModel}
+ *       is created — works with <b>any OpenAI-compatible API</b> (OpenAI, SiliconFlow,
+ *       DeepSeek, OpenRouter, local vLLM/Ollama, etc.) by setting {@code builder.openai.base-url}.
  *   <li>Otherwise, if {@code builder.dashscope.api-key} (or {@code claw.dashscope.api-key}) is set,
  *       a {@link DashScopeChatModel} is created automatically.
- *   <li>If neither is available, the app starts without a model (agent calls will fail until one
- *       is configured).
+ *   <li>If none of the above is available, the app starts without a model (agent calls will
+ *       fail until one is configured).
  * </ol>
  *
  * <p>Note: model wiring uses <em>method-parameter</em> injection in {@code @Bean} methods (not
@@ -111,12 +116,95 @@ public class BuilderConfig {
     @Value("${builder.workspace:${claw.workspace:}}")
     private String workspaceDir;
 
+    // ---- Generic OpenAI-compatible model properties ----
+    // Works with any OpenAI-compatible API: OpenAI, SiliconFlow (硅基流动),
+    // DeepSeek, OpenRouter, local vLLM / Ollama, etc.
+
+    @Value("${builder.openai.api-key:}")
+    private String openaiApiKey;
+
+    @Value("${builder.openai.base-url:https://api.openai.com/v1}")
+    private String openaiBaseUrl;
+
+    @Value("${builder.openai.model-name:gpt-4o}")
+    private String openaiModelName;
+
+    @Value("${builder.openai.stream:true}")
+    private boolean openaiStream;
+
+    @Value("${builder.openai.endpoint-path:}")
+    private String openaiEndpointPath;
+
+    /**
+     * Startup self-check: logs all resolved model properties so misconfigurations
+     * are visible immediately in the console, before any chat request is made.
+     */
+    @PostConstruct
+    void logModelConfig() {
+        String maskedOpenAiKey = openaiApiKey != null && openaiApiKey.length() > 8
+                ? openaiApiKey.substring(0, 6) + "***" + openaiApiKey.substring(openaiApiKey.length() - 4)
+                : (openaiApiKey == null || openaiApiKey.isEmpty() ? "[NOT SET]" : "[TOO SHORT]");
+        String maskedDashKey = dashscopeApiKey != null && dashscopeApiKey.length() > 8
+                ? dashscopeApiKey.substring(0, 6) + "***" + dashscopeApiKey.substring(dashscopeApiKey.length() - 4)
+                : (dashscopeApiKey == null || dashscopeApiKey.isEmpty() ? "[NOT SET]" : "[TOO SHORT]");
+        log.info("====== Model Configuration Self-Check ======");
+        log.info("  openai.api-key     : {} (len={})", maskedOpenAiKey, openaiApiKey != null ? openaiApiKey.length() : 0);
+        log.info("  openai.base-url    : {}", openaiBaseUrl);
+        log.info("  openai.model-name  : {}", openaiModelName);
+        log.info("  openai.stream      : {}", openaiStream);
+        log.info("  openai.endpoint    : {}", openaiEndpointPath == null || openaiEndpointPath.isBlank() ? "(default)" : openaiEndpointPath);
+        log.info("  dashscope.api-key  : {} (len={})", maskedDashKey, dashscopeApiKey != null ? dashscopeApiKey.length() : 0);
+        log.info("  dashscope.model    : {}", dashscopeModelName);
+        log.info("==========================================");
+    }
+
     // -----------------------------------------------------------------
-    //  Model bean — only created when an api-key is set AND no other
-    //  Model bean is already present in the context. The conditional
-    //  expression treats both `builder.*` and `claw.*` (legacy) as
-    //  triggers, and skips the bean when both are blank so that
-    //  Optional<Model> injection sites receive Optional.empty().
+    //  Model bean #1 — Generic OpenAI-compatible model.
+    //  Created when builder.openai.api-key is set AND no other Model bean
+    //  exists. Supports any OpenAI-compatible API by overriding base-url.
+    // -----------------------------------------------------------------
+
+    /**
+     * Creates an {@link OpenAIChatModel} bean for <b>any OpenAI-compatible API</b>.
+     *
+     * <p>Override {@code builder.openai.base-url} to point at different providers:
+     * <ul>
+     *   <li><b>OpenAI</b>: {@code https://api.openai.com/v1} (default)
+     *   <li><b>SiliconFlow (硅基流动)</b>: {@code https://api.siliconflow.cn/v1}
+     *   <li><b>DeepSeek</b>: {@code https://api.deepseek.com/v1}
+     *   <li><b>OpenRouter</b>: {@code https://openrouter.ai/api/v1}
+     *   <li><b>Local vLLM / Ollama</b>: {@code http://localhost:8000/v1}
+     * </ul>
+     */
+    @Bean
+    @ConditionalOnMissingBean(Model.class)
+    @ConditionalOnExpression("'${builder.openai.api-key:}' != ''")
+    public Model openaiCompatibleModel() {
+        String maskedKey = openaiApiKey != null && openaiApiKey.length() > 8
+                ? openaiApiKey.substring(0, 6) + "***" + openaiApiKey.substring(openaiApiKey.length() - 4)
+                : "[EMPTY/SHORT]";
+        log.info(
+                "Building OpenAIChatModel: model={}, baseUrl={}, apiKey={}, keyLen={}",
+                openaiModelName,
+                openaiBaseUrl,
+                maskedKey,
+                openaiApiKey != null ? openaiApiKey.length() : 0);
+        OpenAIChatModel.Builder builder =
+                OpenAIChatModel.builder()
+                        .apiKey(openaiApiKey)
+                        .modelName(openaiModelName)
+                        .baseUrl(openaiBaseUrl)
+                        .stream(openaiStream);
+        if (openaiEndpointPath != null && !openaiEndpointPath.isBlank()) {
+            builder.endpointPath(openaiEndpointPath);
+        }
+        return builder.build();
+    }
+
+    // -----------------------------------------------------------------
+    //  Model bean #2 — DashScope (only when no OpenAI model is wired).
+    //  Created when builder.dashscope.api-key is set AND no other Model
+    //  bean (including the OpenAI one above) is present.
     // -----------------------------------------------------------------
 
     /**
@@ -191,9 +279,9 @@ public class BuilderConfig {
             builder.model(modelOpt.get());
         } else {
             log.warn(
-                    "No model configured. Set builder.dashscope.api-key in application.yml or"
-                            + " provide a Model bean. Agent calls will fail until a model is"
-                            + " available.");
+                    "No model configured. Set builder.openai.api-key (+ builder.openai.base-url)"
+                            + " or builder.dashscope.api-key in application.yml, or provide a"
+                            + " Model bean. Agent calls will fail until a model is available.");
         }
 
         // RemoteFilesystemSpec requires a distributed AgentStateStore backend; the harness rejects
@@ -216,13 +304,28 @@ public class BuilderConfig {
                 b -> {
                     b.middleware(new ToolNotificationMiddleware(toolEventBus));
                     b.stateStore(stateStore);
-                    // `activity/` is routed to the shared BaseStore so the per-agent audit log
-                    // (written by AgentActivityStore) is visible across pods, not pinned to the
-                    // local disk of whichever pod served the write.
-                    b.filesystem(
-                            new RemoteFilesystemSpec(baseStore)
-                                    .isolationScope(IsolationScope.USER)
-                                    .addSharedPrefix("activity/"));
+                    // RemoteFilesystemSpec requires a distributed AgentStateStore so that
+                    // conversation state is visible across all replicas sharing the filesystem.
+                    // When only a local AgentStateStore is available (no Redis/MySQL bean),
+                    // fall back to the default LocalFilesystemSpec to avoid the harness
+                    // fail-fast check that rejects RemoteFilesystemSpec + local state store.
+                    if (sessionOpt.isPresent()) {
+                        // `activity/` is routed to the shared BaseStore so the per-agent audit
+                        // log (written by AgentActivityStore) is visible across pods, not pinned
+                        // to the local disk of whichever pod served the write.
+                        b.filesystem(
+                                new RemoteFilesystemSpec(baseStore)
+                                        .isolationScope(IsolationScope.USER)
+                                        .addSharedPrefix("activity/"));
+                    } else {
+                        log.warn(
+                                "Skipping RemoteFilesystemSpec: no distributed AgentStateStore"
+                                        + " is configured. Using default local filesystem."
+                                        + " Per-user workspace isolation across pods will not be"
+                                        + " available. Provide a RedisAgentStateStore or"
+                                        + " MysqlAgentStateStore bean for multi-replica"
+                                        + " deployments.");
+                    }
                 });
 
         BuilderBootstrap bootstrap = builder.build();

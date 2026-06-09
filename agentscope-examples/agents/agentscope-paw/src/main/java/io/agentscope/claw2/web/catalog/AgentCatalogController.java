@@ -57,7 +57,7 @@ public class AgentCatalogController {
     }
 
     @GetMapping("/{id}")
-    public Mono<AgentDefinition> getAgent(@PathVariable String id) {
+    public Mono<AgentDefinition> getAgent(@PathVariable("id") String id) {
         return Mono.fromCallable(
                 () ->
                         catalogService
@@ -77,13 +77,13 @@ public class AgentCatalogController {
 
     @PutMapping("/{id}")
     public Mono<AgentDefinition> updateAgent(
-            @PathVariable String id, @RequestBody AgentCreateRequest req) {
+            @PathVariable("id") String id, @RequestBody AgentCreateRequest req) {
         return Mono.fromCallable(() -> catalogService.updateAgent(id, req));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> deleteAgent(@PathVariable String id) {
+    public Mono<Void> deleteAgent(@PathVariable("id") String id) {
         return Mono.fromRunnable(() -> catalogService.deleteAgent(id));
     }
 }

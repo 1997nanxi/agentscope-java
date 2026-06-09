@@ -84,7 +84,7 @@ public class AgentWorkspaceController {
     // -----------------------------------------------------------------
 
     @GetMapping
-    public Mono<WorkspaceSummary> summary(@PathVariable String agentId) {
+    public Mono<WorkspaceSummary> summary(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () -> {
                     Path ws = resolveWorkspace(agentId);
@@ -94,7 +94,7 @@ public class AgentWorkspaceController {
 
     @PostMapping("/scaffold")
     public Mono<WorkspaceSummary> scaffold(
-            @PathVariable String agentId,
+            @PathVariable("agentId") String agentId,
             @RequestParam(name = "name", defaultValue = "") String agentName) {
         return Mono.fromCallable(
                 () -> {
@@ -117,7 +117,7 @@ public class AgentWorkspaceController {
     // -----------------------------------------------------------------
 
     @GetMapping("/memory")
-    public Mono<MemoryView> memory(@PathVariable String agentId) {
+    public Mono<MemoryView> memory(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () -> {
                     WorkspaceContext ctx = resolveContext(agentId);
@@ -152,7 +152,7 @@ public class AgentWorkspaceController {
 
     @GetMapping("/files")
     public Mono<List<FileNode>> tree(
-            @PathVariable String agentId,
+            @PathVariable("agentId") String agentId,
             @RequestParam(name = "recursive", defaultValue = "true") boolean recursive) {
         return Mono.fromCallable(
                 () -> {
@@ -165,7 +165,7 @@ public class AgentWorkspaceController {
     }
 
     @GetMapping("/file")
-    public Mono<String> readFile(@PathVariable String agentId, @RequestParam("path") String path) {
+    public Mono<String> readFile(@PathVariable("agentId") String agentId, @RequestParam("path") String path) {
         return Mono.fromCallable(
                 () -> {
                     WorkspaceContext ctx = resolveContext(agentId);
@@ -185,7 +185,7 @@ public class AgentWorkspaceController {
 
     @PutMapping("/file")
     public Mono<FileNode> writeFile(
-            @PathVariable String agentId,
+            @PathVariable("agentId") String agentId,
             @RequestParam("path") String path,
             @RequestBody WriteRequest req) {
         return Mono.fromCallable(
@@ -206,7 +206,7 @@ public class AgentWorkspaceController {
     @PostMapping("/file")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<FileNode> createNode(
-            @PathVariable String agentId,
+            @PathVariable("agentId") String agentId,
             @RequestParam("path") String path,
             @RequestParam(name = "type", defaultValue = "file") String type) {
         return Mono.fromCallable(
@@ -229,7 +229,7 @@ public class AgentWorkspaceController {
     }
 
     @PostMapping("/file/move")
-    public Mono<FileNode> moveNode(@PathVariable String agentId, @RequestBody MoveRequest req) {
+    public Mono<FileNode> moveNode(@PathVariable("agentId") String agentId, @RequestBody MoveRequest req) {
         return Mono.fromCallable(
                 () -> {
                     if (req == null || req.from() == null || req.to() == null) {
@@ -259,7 +259,7 @@ public class AgentWorkspaceController {
 
     @DeleteMapping("/file")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> deleteNode(@PathVariable String agentId, @RequestParam("path") String path) {
+    public Mono<Void> deleteNode(@PathVariable("agentId") String agentId, @RequestParam("path") String path) {
         return Mono.fromRunnable(
                 () -> {
                     Path ws = resolveWorkspace(agentId);
@@ -284,7 +284,7 @@ public class AgentWorkspaceController {
 
     @PostMapping("/upload")
     public Mono<FileNode> upload(
-            @PathVariable String agentId,
+            @PathVariable("agentId") String agentId,
             @RequestParam("path") String path,
             @RequestPart("file") FilePart file) {
         return Mono.fromCallable(() -> resolveWorkspace(agentId))
@@ -311,7 +311,7 @@ public class AgentWorkspaceController {
     // -----------------------------------------------------------------
 
     @GetMapping("/subagents")
-    public Mono<List<SubagentInfo>> listSubagents(@PathVariable String agentId) {
+    public Mono<List<SubagentInfo>> listSubagents(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () -> {
                     WorkspaceContext ctx = resolveContext(agentId);
@@ -346,8 +346,8 @@ public class AgentWorkspaceController {
 
     @PutMapping("/subagents/{name}")
     public Mono<SubagentInfo> upsertSubagent(
-            @PathVariable String agentId,
-            @PathVariable String name,
+            @PathVariable("agentId") String agentId,
+            @PathVariable("name") String name,
             @RequestBody SubagentUpsertRequest req) {
         return Mono.fromCallable(
                 () -> {
@@ -376,7 +376,7 @@ public class AgentWorkspaceController {
     @PostMapping("/subagents/from-agent")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<SubagentInfo> createSubagentFromAgent(
-            @PathVariable String agentId, @RequestBody FromAgentRequest req) {
+            @PathVariable("agentId") String agentId, @RequestBody FromAgentRequest req) {
         return Mono.fromCallable(
                 () -> {
                     if (req == null
@@ -434,7 +434,7 @@ public class AgentWorkspaceController {
 
     @DeleteMapping("/subagents/{name}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> deleteSubagent(@PathVariable String agentId, @PathVariable String name) {
+    public Mono<Void> deleteSubagent(@PathVariable("agentId") String agentId, @PathVariable("name") String name) {
         return Mono.fromRunnable(
                 () -> {
                     validateSubagentName(name);

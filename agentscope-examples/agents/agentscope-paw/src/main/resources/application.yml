@@ -1,5 +1,5 @@
 server:
-  port: ${CLAW_PORT:8080}
+  port: ${CLAW_PORT:8081}
 
 spring:
   application:
@@ -26,8 +26,26 @@ spring:
 claw:
   home: ${CLAW_HOME:#{systemProperties['user.home']}/.agentscope/claw}
 
-  # ---- DashScope model (used when no Model Spring bean is present) ----
-  # Set DASHSCOPE_API_KEY env var or override api-key below.
+  # ---- Model provider (choose ONE of the following) ----
+  #
+  # Priority: openai > dashscope. The first one with an api-key set wins.
+  #
+  # 1) Generic OpenAI-compatible API (recommended for most providers)
+  #    Works with: OpenAI, SiliconFlow, DeepSeek, OpenRouter, local vLLM/Ollama, etc.
+  #    Just set api-key + base-url + model-name.
+  #
+  # 2) DashScope (Alibaba Cloud / 通义千问)
+  #    Set DASHSCOPE_API_KEY env var or override api-key below.
+  #
+  openai:
+    api-key: ${AGENTSCOPE_PAW_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
+    base-url: ${AGENTSCOPE_PAW_BASE_URL:https://api.siliconflow.cn/v1}
+    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:deepseek-ai/DeepSeek-V3.2}
+    stream: true
+    # endpoint-path is optional; override only if the provider uses a
+    # non-standard path (e.g. /v4/chat/completions). Leave blank for default.
+    endpoint-path: ${AGENTSCOPE_PAW_ENDPOINT_PATH:}
+
   dashscope:
     api-key: ${DASHSCOPE_API_KEY:}
     model-name: ${CLAW_MODEL_NAME:qwen-max}

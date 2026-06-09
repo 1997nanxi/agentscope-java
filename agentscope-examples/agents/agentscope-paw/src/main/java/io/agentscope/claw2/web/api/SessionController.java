@@ -87,9 +87,9 @@ public class SessionController {
 
     @GetMapping("/inbox")
     public Mono<List<InboxEntry>> inbox(
-            @PathVariable String agentId,
-            @RequestParam(defaultValue = "50") int limit,
-            @RequestParam(defaultValue = "false") boolean unreadOnly) {
+            @PathVariable("agentId") String agentId,
+            @RequestParam(name = "limit", defaultValue = "50") int limit,
+            @RequestParam(name = "unreadOnly", defaultValue = "false") boolean unreadOnly) {
         return Mono.fromCallable(
                 () -> {
                     String expectedGateKey = expectedChatGateKey(agentId);
@@ -124,7 +124,7 @@ public class SessionController {
 
     @GetMapping("/{key}")
     public Mono<List<SessionTurnParser.TurnEntry>> turns(
-            @PathVariable String agentId, @PathVariable String key) {
+            @PathVariable("agentId") String agentId, @PathVariable("key") String key) {
         return Mono.fromCallable(
                 () -> {
                     SessionEntry entry = requireSession(agentId, key);
@@ -134,7 +134,7 @@ public class SessionController {
     }
 
     @PostMapping("/{key}/reset")
-    public Mono<ResetResult> reset(@PathVariable String agentId, @PathVariable String key) {
+    public Mono<ResetResult> reset(@PathVariable("agentId") String agentId, @PathVariable("key") String key) {
         return Mono.fromCallable(
                 () -> {
                     requireSession(agentId, key);
@@ -144,7 +144,7 @@ public class SessionController {
     }
 
     @PatchMapping("/{key}/read")
-    public Mono<ReadStateResult> markRead(@PathVariable String agentId, @PathVariable String key) {
+    public Mono<ReadStateResult> markRead(@PathVariable("agentId") String agentId, @PathVariable("key") String key) {
         return Mono.fromCallable(
                 () -> {
                     requireSession(agentId, key);
@@ -155,7 +155,7 @@ public class SessionController {
 
     @DeleteMapping("/{key}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> delete(@PathVariable String agentId, @PathVariable String key) {
+    public Mono<Void> delete(@PathVariable("agentId") String agentId, @PathVariable("key") String key) {
         return Mono.fromRunnable(
                 () -> {
                     requireSession(agentId, key);

@@ -60,7 +60,7 @@ public class AgentBindingController {
     }
 
     @GetMapping
-    public Mono<List<AgentBindingView>> list(@PathVariable String agentId) {
+    public Mono<List<AgentBindingView>> list(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
                 () ->
                         persistence.mutate(
@@ -86,7 +86,7 @@ public class AgentBindingController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<AgentBindingView> add(
-            @PathVariable String agentId, @RequestBody BindingCreateRequest req) {
+            @PathVariable("agentId") String agentId, @RequestBody BindingCreateRequest req) {
         return Mono.fromCallable(
                 () -> {
                     if (req == null || req.channelId() == null || req.channelId().isBlank()) {
@@ -108,8 +108,8 @@ public class AgentBindingController {
 
     @PutMapping("/{index}")
     public Mono<AgentBindingView> update(
-            @PathVariable String agentId,
-            @PathVariable int index,
+            @PathVariable("agentId") String agentId,
+            @PathVariable("index") int index,
             @RequestParam("channelId") String channelId,
             @RequestBody BindingCreateRequest req) {
         return Mono.fromCallable(
@@ -145,8 +145,8 @@ public class AgentBindingController {
     @DeleteMapping("/{index}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public Mono<Void> delete(
-            @PathVariable String agentId,
-            @PathVariable int index,
+            @PathVariable("agentId") String agentId,
+            @PathVariable("index") int index,
             @RequestParam("channelId") String channelId) {
         return Mono.fromRunnable(
                 () ->

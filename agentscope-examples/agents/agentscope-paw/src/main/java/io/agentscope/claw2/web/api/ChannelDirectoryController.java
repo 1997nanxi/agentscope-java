@@ -132,7 +132,7 @@ public class ChannelDirectoryController {
     }
 
     @GetMapping("/api/channels/{channelId}")
-    public Mono<ChannelDetailView> detail(@PathVariable String channelId) {
+    public Mono<ChannelDetailView> detail(@PathVariable("channelId") String channelId) {
         return Mono.fromCallable(
                 () -> {
                     Map<String, ChannelConfigEntry> fileChannels =
@@ -192,7 +192,7 @@ public class ChannelDirectoryController {
 
     @PutMapping("/api/channels/{channelId}")
     public Mono<ChannelDetailView> update(
-            @PathVariable String channelId, @RequestBody ChannelUpsertRequest req) {
+            @PathVariable("channelId") String channelId, @RequestBody ChannelUpsertRequest req) {
         return Mono.fromCallable(
                 () -> {
                     validateUpsert(req, false);
@@ -223,7 +223,7 @@ public class ChannelDirectoryController {
 
     @DeleteMapping("/api/channels/{channelId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> delete(@PathVariable String channelId) {
+    public Mono<Void> delete(@PathVariable("channelId") String channelId) {
         return Mono.fromRunnable(
                 () ->
                         persistence.mutate(
@@ -241,19 +241,19 @@ public class ChannelDirectoryController {
 
     @PostMapping("/api/channels/{channelId}/enable")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> enable(@PathVariable String channelId) {
+    public Mono<Void> enable(@PathVariable("channelId") String channelId) {
         return Mono.fromRunnable(() -> setDisabled(channelId, false));
     }
 
     @PostMapping("/api/channels/{channelId}/disable")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> disable(@PathVariable String channelId) {
+    public Mono<Void> disable(@PathVariable("channelId") String channelId) {
         return Mono.fromRunnable(() -> setDisabled(channelId, true));
     }
 
     @PostMapping("/api/agents/{agentId}/channels/{channelId}/default")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> setDefault(@PathVariable String agentId, @PathVariable String channelId) {
+    public Mono<Void> setDefault(@PathVariable("agentId") String agentId, @PathVariable("channelId") String channelId) {
         return Mono.fromRunnable(
                 () ->
                         persistence.mutate(

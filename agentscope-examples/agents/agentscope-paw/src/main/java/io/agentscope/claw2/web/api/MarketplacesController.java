@@ -118,7 +118,7 @@ public class MarketplacesController {
 
     @PutMapping("/{id}")
     public Mono<MarketplaceSummary> updateMarketplace(
-            @PathVariable String id, @RequestBody MarketplaceWriteRequest req) {
+            @PathVariable("id") String id, @RequestBody MarketplaceWriteRequest req) {
         return Mono.fromCallable(
                 () -> {
                     validateId(id);
@@ -146,7 +146,7 @@ public class MarketplacesController {
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> deleteMarketplace(@PathVariable String id) {
+    public Mono<Void> deleteMarketplace(@PathVariable("id") String id) {
         return Mono.fromRunnable(
                 () -> {
                     validateId(id);
@@ -177,7 +177,7 @@ public class MarketplacesController {
     }
 
     @PostMapping("/{id}/test")
-    public Mono<TestConnectionResult> testExisting(@PathVariable String id) {
+    public Mono<TestConnectionResult> testExisting(@PathVariable("id") String id) {
         return Mono.fromCallable(
                 () -> {
                     validateId(id);
@@ -198,7 +198,7 @@ public class MarketplacesController {
     // -----------------------------------------------------------------
 
     @GetMapping("/{id}/skills")
-    public Mono<List<MarketSkillBrief>> listSkills(@PathVariable String id) {
+    public Mono<List<MarketSkillBrief>> listSkills(@PathVariable("id") String id) {
         return Mono.fromCallable(
                 () -> {
                     ClawMarketplace mp = requireRegistered(id);
@@ -221,7 +221,7 @@ public class MarketplacesController {
     }
 
     @GetMapping("/{id}/skills/{name}")
-    public Mono<MarketSkillDetail> getSkill(@PathVariable String id, @PathVariable String name) {
+    public Mono<MarketSkillDetail> getSkill(@PathVariable("id") String id, @PathVariable("name") String name) {
         return Mono.fromCallable(
                 () -> {
                     if (name == null || name.isBlank()) {

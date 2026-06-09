@@ -89,8 +89,27 @@ builder:
     local:
       max-file-size-mb: 10
 
-  # ---- DashScope model (used when no Model Spring bean is present) ----
-  # Set DASHSCOPE_API_KEY env var or override api-key below.
+  # ---- Model provider (choose ONE of the following) ----
+  #
+  # Priority: openai > dashscope. The first one with an api-key set wins.
+  #
+  # 1) Generic OpenAI-compatible API (recommended for most providers)
+  #    Works with: OpenAI, SiliconFlow, DeepSeek, OpenRouter, local vLLM/Ollama, etc.
+  #    Just set api-key + base-url + model-name.
+  #    Env vars use BUILDER_ prefix to avoid conflicts with other tools (e.g. Codex).
+  #
+  # 2) DashScope (Alibaba Cloud / 通义千问)
+  #    Set DASHSCOPE_API_KEY env var or override api-key below.
+  #
+  openai:
+    api-key: ${BUILDER_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
+    base-url: ${BUILDER_BASE_URL:https://api.siliconflow.cn/v1}
+    model-name: ${BUILDER_MODEL_NAME:deepseek-ai/DeepSeek-V3.2}
+    stream: true
+    # endpoint-path is optional; override only if the provider uses a
+    # non-standard path (e.g. /v4/chat/completions). Leave blank for default.
+    endpoint-path: ${BUILDER_ENDPOINT_PATH:}
+
   dashscope:
     api-key: ${DASHSCOPE_API_KEY:}
     model-name: ${BUILDER_MODEL_NAME:${CLAW_MODEL_NAME:qwen-max}}

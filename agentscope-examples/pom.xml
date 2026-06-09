@@ -40,12 +40,36 @@
     </modules>
 
     <properties>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.deploy.skip>true</maven.deploy.skip>
         <spring.boot.version>4.0.4</spring.boot.version>
         <micronaut.version>4.10.13</micronaut.version>
     </properties>
+
+    <build>
+        <plugins>
+            <!--
+              Explicitly configure the Java compiler with -parameters so that
+              Spring WebFlux can resolve @PathVariable / @RequestParam names
+              via reflection at runtime. Without this flag every handler
+              parameter must be annotated with an explicit name attribute.
+
+              This overrides the source/target properties inherited from the
+              parent so that the release flag (which is mutually exclusive
+              with source+target in javac) is the sole mechanism used.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <release>17</release>
+                    <compilerArgs>
+                        <compilerArg>-parameters</compilerArg>
+                    </compilerArgs>
+                    <debug>true</debug>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 
 </project>

@@ -24,8 +24,13 @@ import io.agentscope.claw2.runtime.session.SessionEntry;
 import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
+import io.agentscope.core.message.Base64Source;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.DataBlock;
+import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.MsgContext;
 import io.agentscope.harness.agent.gateway.channel.Channel;
@@ -34,6 +39,7 @@ import io.agentscope.harness.agent.gateway.channel.InboundMessage;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -90,8 +96,26 @@ public class ChatController {
         this.channelManager = bootstrap.channelManager();
     }
 
-    /** Request body for both endpoints. {@code sessionKey} is reserved for future routing use. */
-    public record ChatRequest(String message, String sessionKey) {}
+    /**
+     * A single attachment sent inline as base64. The backend converts each entry
+     * into an {@link ImageBlock} (when {@code mediaType} starts with "image/") or
+     * a {@link DataBlock} (for all other types).
+     *
+     * @param name      human-readable file name (e.g. "screenshot.png")
+     * @param mediaType MIME type (e.g. "image/png", "text/plain")
+     * @param data      base64-encoded file content (no data-URI prefix)
+     */
+    public record AttachmentPayload(String name, String mediaType, String data) {}
+
+    /**
+     * Request body for both endpoints.
+     *
+     * @param message     the text message
+     * @param sessionKey  optional session key for routing (reserved for future use)
+     * @param attachments optional list of inline base64 attachments; may be null or empty
+     */
+    public record ChatRequest(
+            String message, String sessionKey, List<AttachmentPayload> attachments) {}
 
     /** Response for the synchronous endpoint. */
     public record ChatResponse(String reply, String sessionKey) {}
@@ -127,7 +151,7 @@ public class ChatController {
                         : Flux.empty();
 
         Mono<Flux<ServerSentEvent<String>>> agentCall =
-                executeChat(agentId, req.message())
+                executeChat(agentId, req.message(), req.attachments())
                         .map(
                                 reply -> {
                                     String text =
@@ -185,13 +209,14 @@ public class ChatController {
 
     /** Synchronous (non-streaming) chat. Blocks until the agent produces a reply. */
     @PostMapping("/send")
-    public Mono<ChatResponse> send(@PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
+    public Mono<ChatResponse> send(
+            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
         CommandResult cmd = handleSlashCommand(agentId, req.message());
         if (cmd != null) {
             return Mono.just(new ChatResponse(cmd.message, null));
         }
         String gateKey = resolveGateKey(agentId);
-        return executeChat(agentId, req.message())
+        return executeChat(agentId, req.message(), req.attachments())
                 .map(
                         reply -> {
                             String text =
@@ -325,13 +350,43 @@ public class ChatController {
     /** Internal carrier for slash-command results. */
     private record CommandResult(String message) {}
 
-    private Mono<Msg> executeChat(String agentId, String message) {
+    private Mono<Msg> executeChat(
+            String agentId, String message, List<AttachmentPayload> attachments) {
         RouteResult route = resolveRoute(agentId, message);
-        return gateway.run(route.context(), List.of(messageOf(message)), route.outboundAddress());
+        Msg userMsg = buildUserMessage(message, attachments);
+        return gateway.run(route.context(), List.of(userMsg), route.outboundAddress());
     }
 
-    private static Msg messageOf(String text) {
-        return Msg.builder().role(MsgRole.USER).textContent(text).build();
+    /**
+     * Builds a USER {@link Msg} that carries a {@link TextBlock} for the message
+     * text plus one {@link ContentBlock} per attachment (image or data).
+     * Falls back to text-only when {@code attachments} is null or empty.
+     */
+    private static Msg buildUserMessage(String text, List<AttachmentPayload> attachments) {
+        if (attachments == null || attachments.isEmpty()) {
+            return Msg.builder().role(MsgRole.USER).textContent(text).build();
+        }
+        List<ContentBlock> blocks = new ArrayList<>(attachments.size() + 1);
+        blocks.add(TextBlock.builder().text(text).build());
+        for (AttachmentPayload att : attachments) {
+            if (att != null && att.data() != null && !att.data().isEmpty()) {
+                blocks.add(toContentBlock(att));
+            }
+        }
+        return Msg.builder().role(MsgRole.USER).content(blocks).build();
+    }
+
+    /**
+     * Converts an {@link AttachmentPayload} into the appropriate {@link ContentBlock}.
+     * Image MIME types (image/*) become {@link ImageBlock}; everything else becomes
+     * {@link DataBlock} with the original file name preserved.
+     */
+    private static ContentBlock toContentBlock(AttachmentPayload att) {
+        Base64Source source = new Base64Source(att.mediaType(), att.data());
+        if (att.mediaType() != null && att.mediaType().startsWith("image/")) {
+            return ImageBlock.builder().source(source).build();
+        }
+        return DataBlock.builder().source(source).name(att.name()).build();
     }
 
     private ServerSentEvent<String> sse(String eventType, Object data) {

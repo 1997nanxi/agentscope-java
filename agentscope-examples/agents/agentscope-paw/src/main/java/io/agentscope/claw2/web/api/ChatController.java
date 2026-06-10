@@ -22,6 +22,8 @@ import io.agentscope.claw2.runtime.gateway.HarnessGateway;
 import io.agentscope.claw2.runtime.session.SessionAgentManager;
 import io.agentscope.claw2.runtime.session.SessionEntry;
 import io.agentscope.claw2.runtime.session.SessionKind;
+import io.agentscope.claw2.web.attachment.AttachmentParserRegistry;
+import io.agentscope.claw2.web.attachment.ParserResult;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
 import io.agentscope.core.message.Base64Source;
@@ -40,10 +42,12 @@ import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -82,17 +86,20 @@ public class ChatController {
     private final SessionAgentManager sessionAgentManager;
     private final AgentCatalogService catalogService;
     private final ToolEventBus toolEventBus;
+    private final AttachmentParserRegistry parserRegistry;
     private final ChannelManager channelManager;
     private final ChannelRouter router = new ChannelRouter(null);
 
     public ChatController(
             ClawBootstrap bootstrap,
             AgentCatalogService catalogService,
-            ToolEventBus toolEventBus) {
+            ToolEventBus toolEventBus,
+            AttachmentParserRegistry parserRegistry) {
         this.gateway = bootstrap.gateway();
         this.sessionAgentManager = bootstrap.gateway().sessionAgentManager();
         this.catalogService = catalogService;
         this.toolEventBus = toolEventBus;
+        this.parserRegistry = parserRegistry;
         this.channelManager = bootstrap.channelManager();
     }
 
@@ -361,19 +368,47 @@ public class ChatController {
      * Builds a USER {@link Msg} that carries a {@link TextBlock} for the message
      * text plus one {@link ContentBlock} per attachment (image or data).
      * Falls back to text-only when {@code attachments} is null or empty.
+     *
+     * <p>For non-image attachments, the parser registry is invoked to extract
+     * readable text (PDF, Excel, DOCX, CSV, HTML, plain text). The extracted
+     * text is injected as an additional {@link TextBlock} with a header line
+     * identifying the file, alongside the original {@link DataBlock}.
      */
-    private static Msg buildUserMessage(String text, List<AttachmentPayload> attachments) {
+    private Msg buildUserMessage(String text, List<AttachmentPayload> attachments) {
         if (attachments == null || attachments.isEmpty()) {
             return Msg.builder().role(MsgRole.USER).textContent(text).build();
         }
         List<ContentBlock> blocks = new ArrayList<>(attachments.size() + 1);
         blocks.add(TextBlock.builder().text(text).build());
         for (AttachmentPayload att : attachments) {
-            if (att != null && att.data() != null && !att.data().isEmpty()) {
-                blocks.add(toContentBlock(att));
+            if (att == null || att.data() == null || att.data().isEmpty()) continue;
+            blocks.add(toContentBlock(att));
+            if (parserRegistry != null) {
+                byte[] bytes = Base64.getDecoder().decode(att.data());
+                Optional<ParserResult> parsed =
+                        parserRegistry.tryParse(att.name(), att.mediaType(), bytes);
+                parsed.ifPresent(
+                        r -> {
+                            if (!r.text().isBlank()) {
+                                blocks.add(
+                                        TextBlock.builder()
+                                                .text(buildParseHeader(att.name(), r))
+                                                .build());
+                            }
+                        });
             }
         }
         return Msg.builder().role(MsgRole.USER).content(blocks).build();
+    }
+
+    private static String buildParseHeader(String fileName, ParserResult result) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【附件解析：").append(fileName != null ? fileName : "unknown").append("】\n");
+        sb.append(result.text());
+        if (result.truncated()) {
+            sb.append("\n\n[注：内容已截断]");
+        }
+        return sb.toString();
     }
 
     /**

@@ -7,7 +7,7 @@ spring:
   webflux:
     static-path-pattern: /**
   codec:
-    max-in-memory-size: 50MB
+    max-in-memory-size: 100MB
   resources:
     static-locations:
       - classpath:/static/

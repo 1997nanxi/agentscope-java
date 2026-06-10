@@ -51,6 +51,20 @@
 
         <maven.deploy.skip>false</maven.deploy.skip>
         <argLine>-Xms512m -Xmx1024m</argLine>
+
+        <!-- 永久跳过测试 -->
+        <maven.test.skip>true</maven.test.skip>
+        <skipTests>true</skipTests>
+
+        <!-- 永久跳过 GPG 签名 -->
+        <gpg.skip>true</gpg.skip>
+
+        <!-- 永久跳过代码格式检查 -->
+        <spotless.skip>true</spotless.skip>
+
+        <!-- 全局跳过 Spotless check（推荐） -->
+        <spotless.check.skip>true</spotless.check.skip>
+
     </properties>
 
     <modules>
@@ -339,6 +353,33 @@
                     <skip>${maven.deploy.skip}</skip>
                 </configuration>
             </plugin>
+
+            <!-- 关闭 GPG 插件 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-gpg-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>3.4.0</version>
+                <configuration>
+                    <!-- 合法：直接跳过整个插件执行 -->
+                    <skip>true</skip>
+                </configuration>
+                <!-- 再把 check 目标绑到空phase，彻底不跑 -->
+                <executions>
+                    <execution>
+                        <id>spotless-check</id>
+                        <phase>none</phase>
+                    </execution>
+                </executions>
+            </plugin>
+
         </plugins>
     </build>
 

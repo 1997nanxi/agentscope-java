@@ -17,6 +17,8 @@ package io.agentscope.builder.web.config;
 
 import io.agentscope.builder.runtime.BuilderBootstrap;
 import io.agentscope.builder.runtime.config.ChannelConfigEntry;
+import io.agentscope.builder.web.identity.IdentityLinkStore;
+import io.agentscope.builder.web.scaffold.WorkspaceScaffolder;
 import io.agentscope.builder.web.toolbus.ToolEventBus;
 import io.agentscope.builder.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.DashScopeChatModel;
@@ -31,13 +33,13 @@ import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.DmScope;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
+import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Optional;
 import javax.sql.DataSource;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -141,19 +143,39 @@ public class BuilderConfig {
      */
     @PostConstruct
     void logModelConfig() {
-        String maskedOpenAiKey = openaiApiKey != null && openaiApiKey.length() > 8
-                ? openaiApiKey.substring(0, 6) + "***" + openaiApiKey.substring(openaiApiKey.length() - 4)
-                : (openaiApiKey == null || openaiApiKey.isEmpty() ? "[NOT SET]" : "[TOO SHORT]");
-        String maskedDashKey = dashscopeApiKey != null && dashscopeApiKey.length() > 8
-                ? dashscopeApiKey.substring(0, 6) + "***" + dashscopeApiKey.substring(dashscopeApiKey.length() - 4)
-                : (dashscopeApiKey == null || dashscopeApiKey.isEmpty() ? "[NOT SET]" : "[TOO SHORT]");
+        String maskedOpenAiKey =
+                openaiApiKey != null && openaiApiKey.length() > 8
+                        ? openaiApiKey.substring(0, 6)
+                                + "***"
+                                + openaiApiKey.substring(openaiApiKey.length() - 4)
+                        : (openaiApiKey == null || openaiApiKey.isEmpty()
+                                ? "[NOT SET]"
+                                : "[TOO SHORT]");
+        String maskedDashKey =
+                dashscopeApiKey != null && dashscopeApiKey.length() > 8
+                        ? dashscopeApiKey.substring(0, 6)
+                                + "***"
+                                + dashscopeApiKey.substring(dashscopeApiKey.length() - 4)
+                        : (dashscopeApiKey == null || dashscopeApiKey.isEmpty()
+                                ? "[NOT SET]"
+                                : "[TOO SHORT]");
         log.info("====== Model Configuration Self-Check ======");
-        log.info("  openai.api-key     : {} (len={})", maskedOpenAiKey, openaiApiKey != null ? openaiApiKey.length() : 0);
+        log.info(
+                "  openai.api-key     : {} (len={})",
+                maskedOpenAiKey,
+                openaiApiKey != null ? openaiApiKey.length() : 0);
         log.info("  openai.base-url    : {}", openaiBaseUrl);
         log.info("  openai.model-name  : {}", openaiModelName);
         log.info("  openai.stream      : {}", openaiStream);
-        log.info("  openai.endpoint    : {}", openaiEndpointPath == null || openaiEndpointPath.isBlank() ? "(default)" : openaiEndpointPath);
-        log.info("  dashscope.api-key  : {} (len={})", maskedDashKey, dashscopeApiKey != null ? dashscopeApiKey.length() : 0);
+        log.info(
+                "  openai.endpoint    : {}",
+                openaiEndpointPath == null || openaiEndpointPath.isBlank()
+                        ? "(default)"
+                        : openaiEndpointPath);
+        log.info(
+                "  dashscope.api-key  : {} (len={})",
+                maskedDashKey,
+                dashscopeApiKey != null ? dashscopeApiKey.length() : 0);
         log.info("  dashscope.model    : {}", dashscopeModelName);
         log.info("==========================================");
     }
@@ -180,9 +202,12 @@ public class BuilderConfig {
     @ConditionalOnMissingBean(Model.class)
     @ConditionalOnExpression("'${builder.openai.api-key:}' != ''")
     public Model openaiCompatibleModel() {
-        String maskedKey = openaiApiKey != null && openaiApiKey.length() > 8
-                ? openaiApiKey.substring(0, 6) + "***" + openaiApiKey.substring(openaiApiKey.length() - 4)
-                : "[EMPTY/SHORT]";
+        String maskedKey =
+                openaiApiKey != null && openaiApiKey.length() > 8
+                        ? openaiApiKey.substring(0, 6)
+                                + "***"
+                                + openaiApiKey.substring(openaiApiKey.length() - 4)
+                        : "[EMPTY/SHORT]";
         log.info(
                 "Building OpenAIChatModel: model={}, baseUrl={}, apiKey={}, keyLen={}",
                 openaiModelName,
@@ -355,10 +380,9 @@ public class BuilderConfig {
     }
 
     @Bean
-    public io.agentscope.builder.web.identity.IdentityLinkStore identityLinkStore(
-            BuilderBootstrap bootstrap) {
+    public IdentityLinkStore identityLinkStore(BuilderBootstrap bootstrap) {
         Path agentscopeDir = bootstrap.cwd().resolve(".agentscope");
-        return new io.agentscope.builder.web.identity.IdentityLinkStore(agentscopeDir);
+        return new IdentityLinkStore(agentscopeDir);
     }
 
     @Bean
@@ -424,7 +448,6 @@ public class BuilderConfig {
         Files.writeString(configFile, agentsJson);
         log.info("Auto-generated agent config at {}", configFile);
 
-        io.agentscope.builder.web.scaffold.WorkspaceScaffolder.scaffold(
-                workspaceRoot, agentName, agentSysPrompt);
+        WorkspaceScaffolder.scaffold(workspaceRoot, agentName, agentSysPrompt);
     }
 }

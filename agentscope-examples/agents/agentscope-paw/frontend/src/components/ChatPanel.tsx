@@ -3,25 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AttachmentPayload, currentSession, stream } from '../api/chat';
 import { TurnEntry, turns as fetchTurns } from '../api/sessions';
 import ToolCallBlock from './ToolCallBlock';
-
-type Role = 'user' | 'assistant' | 'system';
-
-interface ToolEntry {
-  id: string;
-  name: string;
-  input?: string;
-  result?: string;
-}
-
-interface Message {
-  id: string;
-  role: Role;
-  text: string;
-  tools: ToolEntry[];
-  pending?: boolean;
-  /** Attachments sent with this message (for display in user bubble) */
-  attachments?: AttachmentPayload[];
-}
+import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
 
 const S: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: '#f8fafc' },
@@ -175,7 +157,7 @@ function turnsToMessages(turns: TurnEntry[]): Message[] {
 export default function ChatPanel({ agentId }: { agentId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { state: chatState, dispatch } = useChatStore();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
@@ -183,6 +165,10 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Derive messages from the shared cache, keyed by agentId + sessionKey.
+  const ck = buildCacheKey(agentId, sessionKey);
+  const messages = chatState.sessions[ck] ?? [];
 
   const persistSession = useCallback((key: string | null) => {
     if (key) {
@@ -205,9 +191,9 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   }, []);
 
   // On agent change: pick a session (URL > localStorage > backend default) and rehydrate.
+  // Cached messages are shown immediately (no flash), then refreshed from backend.
   useEffect(() => {
     let cancelled = false;
-    setMessages([]);
     setInput('');
     setRestoring(true);
 
@@ -233,13 +219,20 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
       }
       if (cancelled) return;
       setSessionKey(key);
+
+      // If backend has turns, fetch and update cache (cached messages shown instantly via derive).
       if (key && exists) {
+        const fetchKey = buildCacheKey(agentId, key);
+        dispatch({ type: 'SET_LOADING', cacheKey: fetchKey, loading: true });
         try {
           const list = await fetchTurns(agentId, key);
           if (cancelled) return;
-          setMessages(turnsToMessages(list));
+          dispatch({ type: 'SET_MESSAGES', cacheKey: fetchKey, messages: turnsToMessages(list) });
         } catch {
-          // tolerate failure: empty thread
+          // tolerate failure: cached or empty thread
+        }
+        if (!cancelled) {
+          dispatch({ type: 'SET_LOADING', cacheKey: fetchKey, loading: false });
         }
       }
       if (cancelled) return;
@@ -275,7 +268,13 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
       attachments: attachments.length > 0 ? [...attachments] : undefined,
     };
     const replyMsg: Message = { id: nextId(), role: 'assistant', text: '', tools: [], pending: true };
-    setMessages(prev => [...prev, userMsg, replyMsg]);
+    dispatch({ type: 'APPEND_MESSAGES', cacheKey: ck, messages: [userMsg, replyMsg] });
+
+    // Local accumulators so SSE handlers can build the next static patch
+    // without needing functional updates on the shared store.
+    let accText = '';
+    let accTools: ToolEntry[] = [];
+    let accPending = true;
 
     try {
       const sentAttachments = attachments.length > 0 ? attachments : undefined;
@@ -286,33 +285,29 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
         attachments: sentAttachments,
       })) {
         if (evt.type === 'token') {
-          const chunk = evt.data ?? '';
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, text: m.text + chunk } : m));
+          accText += evt.data ?? '';
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { text: accText },
+          });
         } else if (evt.type === 'tool_call') {
           const entry: ToolEntry = {
             id: `${evt.toolName ?? 'tool'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             name: evt.toolName ?? 'tool',
             input: evt.toolInput,
           };
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, tools: [...m.tools, entry] } : m));
+          accTools = [...accTools, entry];
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { tools: accTools },
+          });
         } else if (evt.type === 'tool_result') {
-          setMessages(prev => prev.map(m => {
-            if (m.id !== replyMsg.id) return m;
-            const tools = [...m.tools];
-            for (let i = tools.length - 1; i >= 0; i--) {
-              if (tools[i].name === evt.toolName && !tools[i].result) {
-                tools[i] = { ...tools[i], result: evt.toolResult };
-                return { ...m, tools };
-              }
-            }
-            tools.push({
-              id: `${evt.toolName ?? 'tool'}-${Date.now()}`,
-              name: evt.toolName ?? 'tool',
-              result: evt.toolResult,
-            });
-            return { ...m, tools };
-          }));
+          dispatch({
+            type: 'TOOL_RESULT', cacheKey: ck, messageId: replyMsg.id,
+            toolName: evt.toolName ?? 'tool', toolResult: evt.toolResult ?? '',
+          });
         } else if (evt.type === 'done') {
+          accPending = false;
           if (evt.sessionKey) {
             setSessionKey(evt.sessionKey);
             persistSession(evt.sessionKey);
@@ -322,18 +317,27 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
               setSearchParams(next, { replace: true });
             }
           }
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, pending: false } : m));
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { pending: accPending },
+          });
         } else if (evt.type === 'error') {
-          setMessages(prev => prev.map(m => m.id === replyMsg.id
-            ? { ...m, pending: false, text: m.text + (m.text ? '\n' : '') + `[error] ${evt.error ?? 'unknown'}` }
-            : m));
+          accPending = false;
+          accText += (accText ? '\n' : '') + `[error] ${evt.error ?? 'unknown'}`;
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { pending: accPending, text: accText },
+          });
         }
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'stream failed';
-      setMessages(prev => prev.map(m => m.id === replyMsg.id
-        ? { ...m, pending: false, text: m.text + (m.text ? '\n' : '') + `[error] ${msg}` }
-        : m));
+      accPending = false;
+      accText += (accText ? '\n' : '') + `[error] ${msg}`;
+      dispatch({
+        type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+        patch: { pending: accPending, text: accText },
+      });
     } finally {
       setBusy(false);
       inputRef.current?.focus();
@@ -369,7 +373,7 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
           text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
           tools: [],
         };
-        setMessages(prev => [...prev, msg]);
+        dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
       });
   }
 
@@ -388,7 +392,7 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
             text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
             tools: [],
           };
-          setMessages(prev => [...prev, msg]);
+          dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
         })
         .finally(() => input.remove());
     };
@@ -401,12 +405,16 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     if (messages.length > 0 && !confirm('Start a new chat? The current thread will be cleared (a /reset will be sent to the agent).')) {
       return;
     }
-    setMessages([{
-      id: nextId(),
-      role: 'system',
-      text: 'New chat started. Previous turns have been cleared.',
-      tools: [],
-    }]);
+    const newChatKey = buildCacheKey(agentId, sessionKey);
+    dispatch({
+      type: 'SET_MESSAGES', cacheKey: newChatKey,
+      messages: [{
+        id: nextId(),
+        role: 'system',
+        text: 'New chat started. Previous turns have been cleared.',
+        tools: [],
+      }],
+    });
     // Send /reset in the background so the harness clears its in-memory turn history too.
     (async () => {
       try {

@@ -95,59 +95,72 @@ public class MemoryFlushMiddleware implements MiddlewareBase {
             AgentInput input,
             Function<AgentInput, Flux<AgentEvent>> next) {
         final RuntimeContext rc = ctx != null ? ctx : RuntimeContext.empty();
-        return next.apply(input).doOnComplete(() -> doFlush(agent, rc).subscribe());
+        return next.apply(input)
+                .doOnComplete(
+                        () -> {
+                            offloadSync(agent, rc);
+                            flushMemoriesAsync(agent, rc);
+                        });
     }
 
-    private reactor.core.publisher.Mono<Void> doFlush(Agent agent, RuntimeContext rc) {
-        if (!(agent instanceof ReActAgent reActAgent)) {
-            return reactor.core.publisher.Mono.empty();
-        }
-        AgentState state = RuntimeContext.resolveAgentState(rc, reActAgent);
-        if (state == null) {
-            return reactor.core.publisher.Mono.empty();
-        }
-        List<Msg> messages = state.getContext();
-        if (messages.isEmpty()) {
-            return reactor.core.publisher.Mono.empty();
-        }
+    /**
+     * Synchronously offloads conversation messages to the session JSONL file. This MUST complete
+     * before the agent's completion signal propagates, so that downstream consumers (e.g. SSE
+     * {@code done} events followed by transcript queries) see a consistent, fully-persisted
+     * session log.
+     */
+    private void offloadSync(Agent agent, RuntimeContext rc) {
+        try {
+            if (!(agent instanceof ReActAgent reActAgent)) return;
+            AgentState state = RuntimeContext.resolveAgentState(rc, reActAgent);
+            if (state == null) return;
+            List<Msg> messages = state.getContext();
+            if (messages.isEmpty()) return;
 
-        MemoryFlushManager flushManager =
-                new MemoryFlushManager(workspaceManager, model, flushPrompt);
+            String agentId = agent.getName();
+            String sessionId =
+                    rc != null && rc.getSessionId() != null ? rc.getSessionId() : "default";
+            MemoryFlushManager flushManager =
+                    new MemoryFlushManager(workspaceManager, model, flushPrompt);
+            flushManager.offloadMessages(rc, messages, agentId, sessionId);
+            log.debug(
+                    "Sync message offload completed for agent={}, session={}", agentId, sessionId);
+        } catch (Exception e) {
+            log.warn("Sync message offload failed: {}", e.getMessage());
+        }
+    }
 
-        boolean shouldFlush = shouldFlushNow();
-        reactor.core.publisher.Mono<Void> flushMono;
-        if (shouldFlush) {
-            flushMono =
-                    flushManager
-                            .flushMemories(rc, messages)
-                            .doOnSuccess(v -> log.debug("Memory flush completed"))
-                            .onErrorResume(
-                                    e -> {
-                                        log.warn("Memory flush failed: {}", e.getMessage());
-                                        return reactor.core.publisher.Mono.empty();
-                                    });
-        } else {
+    /**
+     * Asynchronously extracts long-term memories from the conversation via the LLM. This is
+     * fire-and-forget — the LLM call can be slow and should not block the agent's completion
+     * signal. Gated by {@link #shouldFlushNow()} and the configured {@link MemoryConfig.FlushTrigger}.
+     */
+    private void flushMemoriesAsync(Agent agent, RuntimeContext rc) {
+        if (!shouldFlushNow()) {
             log.debug("Memory flush skipped (trigger={})", flushTrigger);
-            flushMono = reactor.core.publisher.Mono.empty();
+            return;
         }
+        try {
+            if (!(agent instanceof ReActAgent reActAgent)) return;
+            AgentState state = RuntimeContext.resolveAgentState(rc, reActAgent);
+            if (state == null) return;
+            List<Msg> messages = state.getContext();
+            if (messages.isEmpty()) return;
 
-        String agentId = agent.getName();
-        String sessionId = rc != null && rc.getSessionId() != null ? rc.getSessionId() : "default";
-
-        reactor.core.publisher.Mono<Void> offloadMono =
-                reactor.core.publisher.Mono.fromRunnable(
-                                () ->
-                                        flushManager.offloadMessages(
-                                                rc, messages, agentId, sessionId))
-                        .then()
-                        .doOnSuccess(v -> log.debug("Message offload completed"))
-                        .onErrorResume(
-                                e -> {
-                                    log.warn("Message offload failed: {}", e.getMessage());
-                                    return reactor.core.publisher.Mono.empty();
-                                });
-
-        return flushMono.then(offloadMono);
+            MemoryFlushManager flushManager =
+                    new MemoryFlushManager(workspaceManager, model, flushPrompt);
+            flushManager
+                    .flushMemories(rc, messages)
+                    .doOnSuccess(v -> log.debug("Async memory flush completed"))
+                    .onErrorResume(
+                            e -> {
+                                log.warn("Async memory flush failed: {}", e.getMessage());
+                                return reactor.core.publisher.Mono.empty();
+                            })
+                    .subscribe();
+        } catch (Exception e) {
+            log.warn("Async memory flush setup failed: {}", e.getMessage());
+        }
     }
 
     /**

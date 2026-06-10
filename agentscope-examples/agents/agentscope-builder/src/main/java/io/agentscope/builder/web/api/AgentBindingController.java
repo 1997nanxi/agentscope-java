@@ -71,7 +71,8 @@ public class AgentBindingController {
     }
 
     @GetMapping
-    public Mono<List<AgentBindingView>> list(@PathVariable("agentId") String agentId, Authentication auth) {
+    public Mono<List<AgentBindingView>> list(
+            @PathVariable("agentId") String agentId, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         guard.require(userId, agentId, Tier.RUN);
         return Mono.fromCallable(

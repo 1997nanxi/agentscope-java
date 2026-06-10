@@ -141,7 +141,9 @@ public class ChatController {
      */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(
-            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody ChatRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         AgentDefinition def = guard.require(userId, agentId, Tier.RUN);
         recordRunSession(def, agentId, userId);
@@ -239,7 +241,9 @@ public class ChatController {
     /** Synchronous (non-streaming) chat. Blocks until the agent produces a reply. */
     @PostMapping("/send")
     public Mono<ChatResponse> send(
-            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody ChatRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         AgentDefinition def = guard.require(userId, agentId, Tier.RUN);
         recordRunSession(def, agentId, userId);

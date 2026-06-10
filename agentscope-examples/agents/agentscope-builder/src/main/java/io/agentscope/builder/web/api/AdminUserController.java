@@ -143,7 +143,9 @@ public class AdminUserController {
 
     @PatchMapping("/{userId}/roles")
     public Mono<AdminUserView> updateRoles(
-            @PathVariable("userId") String userId, @RequestBody RolesRequest req, Authentication auth) {
+            @PathVariable("userId") String userId,
+            @RequestBody RolesRequest req,
+            Authentication auth) {
         requireAdmin(auth);
         return Mono.fromCallable(
                 () -> {

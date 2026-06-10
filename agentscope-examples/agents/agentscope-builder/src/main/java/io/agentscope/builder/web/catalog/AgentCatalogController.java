@@ -133,7 +133,9 @@ public class AgentCatalogController {
      */
     @PutMapping("/{id}")
     public Mono<AgentDefinition> updateAgent(
-            @PathVariable("id") String id, @RequestBody AgentCreateRequest req, Authentication auth) {
+            @PathVariable("id") String id,
+            @RequestBody AgentCreateRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {

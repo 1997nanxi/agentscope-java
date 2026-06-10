@@ -155,7 +155,8 @@ public class ChannelDirectoryController {
     }
 
     @GetMapping("/api/channels/{channelId}")
-    public Mono<ChannelDetailView> getDetail(@PathVariable("channelId") String channelId, Authentication auth) {
+    public Mono<ChannelDetailView> getDetail(
+            @PathVariable("channelId") String channelId, Authentication auth) {
         return Mono.fromCallable(
                 () -> {
                     requireAdmin(auth);
@@ -306,7 +307,8 @@ public class ChannelDirectoryController {
 
     @PostMapping("/api/agents/{agentId}/channels/{channelId}/default")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public Mono<Void> setDefault(@PathVariable("agentId") String agentId, @PathVariable("channelId") String channelId) {
+    public Mono<Void> setDefault(
+            @PathVariable("agentId") String agentId, @PathVariable("channelId") String channelId) {
         return Mono.fromRunnable(
                 () ->
                         persistence.mutate(

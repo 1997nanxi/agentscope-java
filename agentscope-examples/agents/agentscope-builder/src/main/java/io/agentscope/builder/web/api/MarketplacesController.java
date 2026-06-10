@@ -170,7 +170,8 @@ public class MarketplacesController {
     }
 
     @PostMapping("/{id}/test")
-    public Mono<TestConnectionResult> testExisting(@PathVariable("id") String id, Authentication auth) {
+    public Mono<TestConnectionResult> testExisting(
+            @PathVariable("id") String id, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -192,7 +193,8 @@ public class MarketplacesController {
     // -----------------------------------------------------------------
 
     @GetMapping("/{id}/skills")
-    public Mono<List<MarketSkillBrief>> listSkills(@PathVariable("id") String id, Authentication auth) {
+    public Mono<List<MarketSkillBrief>> listSkills(
+            @PathVariable("id") String id, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {

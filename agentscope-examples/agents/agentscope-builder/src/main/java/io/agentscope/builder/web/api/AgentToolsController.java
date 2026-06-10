@@ -151,7 +151,8 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @GetMapping("/active")
-    public Mono<ActiveToolsResponse> active(@PathVariable("agentId") String agentId, Authentication auth) {
+    public Mono<ActiveToolsResponse> active(
+            @PathVariable("agentId") String agentId, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -220,7 +221,8 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @GetMapping("/config")
-    public Mono<ToolsConfig> getConfig(@PathVariable("agentId") String agentId, Authentication auth) {
+    public Mono<ToolsConfig> getConfig(
+            @PathVariable("agentId") String agentId, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -233,7 +235,9 @@ public class AgentToolsController {
 
     @PutMapping("/config")
     public Mono<ToolsConfig> putConfig(
-            @PathVariable("agentId") String agentId, @RequestBody ToolsConfig body, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody ToolsConfig body,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {

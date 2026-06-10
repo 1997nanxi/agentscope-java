@@ -19,7 +19,12 @@ class CsvAttachmentParserTest {
     @Test
     void doesNotSupport_otherMime() {
         assertFalse(parser.supports("text/plain"));
-        assertFalse(parser.supports("text/csv;charset=utf-8"));
+        assertFalse(parser.supports("image/png"));
+    }
+
+    @Test
+    void supports_textCsvWithCharsetParam() {
+        assertTrue(parser.supports("text/csv;charset=utf-8"));
     }
 
     @Test

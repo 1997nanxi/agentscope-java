@@ -29,8 +29,15 @@ public class DocxAttachmentParser implements AttachmentParser {
 
     @Override
     public boolean supports(String mimeType) {
+        if (mimeType == null) return false;
+        String lower = mimeType.toLowerCase().trim();
+        // Normalize: strip parameters like "; charset=..."
+        int semi = lower.indexOf(';');
+        if (semi >= 0) lower = lower.substring(0, semi).trim();
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                .equals(mimeType);
+                        .equals(lower)
+                || "application/msword".equals(lower) // legacy .doc fallback
+                || lower.endsWith(".docx"); // browser sometimes sends filename as mime
     }
 
     @Override

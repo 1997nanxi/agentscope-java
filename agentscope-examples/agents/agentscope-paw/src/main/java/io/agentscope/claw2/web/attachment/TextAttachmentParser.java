@@ -10,7 +10,14 @@ public class TextAttachmentParser implements AttachmentParser {
 
     @Override
     public boolean supports(String mimeType) {
-        return "text/plain".equals(mimeType);
+        if (mimeType == null) return false;
+        String lower = mimeType.toLowerCase().trim();
+        int semi = lower.indexOf(';');
+        if (semi >= 0) lower = lower.substring(0, semi).trim();
+        return "text/plain".equals(lower)
+                || lower.endsWith(".txt")
+                || lower.endsWith(".log")
+                || lower.endsWith(".md");
     }
 
     @Override

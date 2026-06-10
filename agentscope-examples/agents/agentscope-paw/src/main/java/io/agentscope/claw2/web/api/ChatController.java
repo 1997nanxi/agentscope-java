@@ -384,18 +384,25 @@ public class ChatController {
             if (att == null || att.data() == null || att.data().isEmpty()) continue;
             blocks.add(toContentBlock(att));
             if (parserRegistry != null) {
-                byte[] bytes = Base64.getDecoder().decode(att.data());
-                Optional<ParserResult> parsed =
-                        parserRegistry.tryParse(att.name(), att.mediaType(), bytes);
-                parsed.ifPresent(
-                        r -> {
-                            if (!r.text().isBlank()) {
-                                blocks.add(
-                                        TextBlock.builder()
-                                                .text(buildParseHeader(att.name(), r))
-                                                .build());
-                            }
-                        });
+                try {
+                    byte[] bytes = Base64.getDecoder().decode(att.data());
+                    Optional<ParserResult> parsed =
+                            parserRegistry.tryParse(att.name(), att.mediaType(), bytes);
+                    parsed.ifPresent(
+                            r -> {
+                                if (!r.text().isBlank()) {
+                                    blocks.add(
+                                            TextBlock.builder()
+                                                    .text(buildParseHeader(att.name(), r))
+                                                    .build());
+                                }
+                            });
+                } catch (Exception e) {
+                    log.warn(
+                            "Attachment processing failed (kept original block): file={}, error={}",
+                            att.name(),
+                            e.getMessage());
+                }
             }
         }
         return Msg.builder().role(MsgRole.USER).content(blocks).build();

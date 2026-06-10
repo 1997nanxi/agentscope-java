@@ -29,9 +29,15 @@ public class ExcelAttachmentParser implements AttachmentParser {
 
     @Override
     public boolean supports(String mimeType) {
-        return "application/vnd.ms-excel".equals(mimeType)
+        if (mimeType == null) return false;
+        String lower = mimeType.toLowerCase().trim();
+        int semi = lower.indexOf(';');
+        if (semi >= 0) lower = lower.substring(0, semi).trim();
+        return "application/vnd.ms-excel".equals(lower)
                 || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        .equals(mimeType);
+                        .equals(lower)
+                || lower.endsWith(".xlsx")
+                || lower.endsWith(".xls");
     }
 
     @Override

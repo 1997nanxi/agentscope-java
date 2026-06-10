@@ -16,7 +16,13 @@ public class CsvAttachmentParser implements AttachmentParser {
 
     @Override
     public boolean supports(String mimeType) {
-        return "text/csv".equals(mimeType);
+        if (mimeType == null) return false;
+        String lower = mimeType.toLowerCase().trim();
+        int semi = lower.indexOf(';');
+        if (semi >= 0) lower = lower.substring(0, semi).trim();
+        return "text/csv".equals(lower)
+                || "text/comma-separated-values".equals(lower)
+                || lower.endsWith(".csv");
     }
 
     @Override

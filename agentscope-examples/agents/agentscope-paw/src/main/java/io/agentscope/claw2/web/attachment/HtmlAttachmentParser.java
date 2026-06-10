@@ -13,7 +13,14 @@ public class HtmlAttachmentParser implements AttachmentParser {
 
     @Override
     public boolean supports(String mimeType) {
-        return "text/html".equals(mimeType);
+        if (mimeType == null) return false;
+        String lower = mimeType.toLowerCase().trim();
+        int semi = lower.indexOf(';');
+        if (semi >= 0) lower = lower.substring(0, semi).trim();
+        return "text/html".equals(lower)
+                || "application/xhtml+xml".equals(lower)
+                || lower.endsWith(".html")
+                || lower.endsWith(".htm");
     }
 
     @Override

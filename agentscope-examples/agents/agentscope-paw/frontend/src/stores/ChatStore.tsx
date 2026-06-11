@@ -12,12 +12,23 @@ export interface ToolEntry {
   result?: string;
 }
 
+/** A thinking block emitted during the assistant's reasoning phase. */
+export interface ThinkingEntry {
+  /** Unique block id grouping start/delta/end events. */
+  id: string;
+  /** Accumulated thinking text. */
+  text: string;
+  /** Whether the block is still streaming (true until THINKING_BLOCK_END). */
+  pending: boolean;
+}
+
 /** A single message in a chat conversation. */
 export interface Message {
   id: string;
   role: Role;
   text: string;
   tools: ToolEntry[];
+  thinking?: ThinkingEntry[];
   pending?: boolean;
   attachments?: AttachmentPayload[];
 }
@@ -47,6 +58,25 @@ type ChatAction =
       messageId: string;
       toolName: string;
       toolResult: string;
+    }
+  | {
+      type: 'THINKING_START';
+      cacheKey: CacheKey;
+      messageId: string;
+      blockId: string;
+    }
+  | {
+      type: 'THINKING_DELTA';
+      cacheKey: CacheKey;
+      messageId: string;
+      blockId: string;
+      delta: string;
+    }
+  | {
+      type: 'THINKING_END';
+      cacheKey: CacheKey;
+      messageId: string;
+      blockId: string;
     }
   | { type: 'SET_LOADING'; cacheKey: CacheKey; loading: boolean }
   | { type: 'CLEAR_SESSION'; cacheKey: CacheKey };
@@ -123,6 +153,79 @@ function chatReducer(state: ChatStoreState, action: ChatAction): ChatStoreState 
         ...state,
         loading: { ...state.loading, [action.cacheKey]: action.loading },
       };
+
+    case 'THINKING_START': {
+      const msgs = state.sessions[action.cacheKey];
+      if (!msgs) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.cacheKey]: msgs.map((m) => {
+            if (m.id !== action.messageId) return m;
+            const existing = m.thinking ?? [];
+            // Guard against duplicate start for the same blockId.
+            if (existing.some((t) => t.id === action.blockId)) return m;
+            return {
+              ...m,
+              thinking: [...existing, { id: action.blockId, text: '', pending: true }],
+            };
+          }),
+        },
+      };
+    }
+
+    case 'THINKING_DELTA': {
+      const msgs = state.sessions[action.cacheKey];
+      if (!msgs) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.cacheKey]: msgs.map((m) => {
+            if (m.id !== action.messageId) return m;
+            const existing = m.thinking ?? [];
+            const idx = existing.findIndex((t) => t.id === action.blockId);
+            if (idx < 0) {
+              // Start event was missed — create on the fly.
+              return {
+                ...m,
+                thinking: [
+                  ...existing,
+                  { id: action.blockId, text: action.delta, pending: true },
+                ],
+              };
+            }
+            const updated = [...existing];
+            updated[idx] = {
+              ...updated[idx],
+              text: updated[idx].text + action.delta,
+            };
+            return { ...m, thinking: updated };
+          }),
+        },
+      };
+    }
+
+    case 'THINKING_END': {
+      const msgs = state.sessions[action.cacheKey];
+      if (!msgs) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.cacheKey]: msgs.map((m) => {
+            if (m.id !== action.messageId) return m;
+            const existing = m.thinking ?? [];
+            const idx = existing.findIndex((t) => t.id === action.blockId);
+            if (idx < 0) return m;
+            const updated = [...existing];
+            updated[idx] = { ...updated[idx], pending: false };
+            return { ...m, thinking: updated };
+          }),
+        },
+      };
+    }
 
     case 'CLEAR_SESSION': {
       const nextSessions = { ...state.sessions };

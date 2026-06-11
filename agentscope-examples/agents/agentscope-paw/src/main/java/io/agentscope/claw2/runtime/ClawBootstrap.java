@@ -30,10 +30,15 @@ import io.agentscope.claw2.runtime.session.SessionStore;
 import io.agentscope.claw2.runtime.session.SubagentRunRegistry;
 import io.agentscope.claw2.runtime.session.tool.SessionsTool;
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ExecutionConfig;
+import io.agentscope.core.skill.AgentSkill;
+import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.Gateway;
+import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
+import io.agentscope.harness.agent.memory.compaction.ToolResultEvictionConfig;
 import io.agentscope.harness.agent.gateway.channel.Channel;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.ChannelFactory;
@@ -84,6 +89,29 @@ public final class ClawBootstrap {
 
     private static final Logger log = LoggerFactory.getLogger(ClawBootstrap.class);
     private static final String DEFAULT_MAIN_ID = "default";
+
+    /**
+     * Appended to the agent's base system prompt to guide the LLM on skill usage. Placed before the
+     * {@code <available_skills>} block (injected by HarnessSkillMiddleware) so the LLM reads the
+     * instructions first, then sees the skill list.
+     */
+    static final String SKILL_USAGE_GUIDANCE =
+            """
+
+            ## Skill Usage
+            When a user's request matches a skill listed in <available_skills> below, you MUST \
+            load the skill before attempting the task.
+
+            How to load a skill:
+            1. Find the matching <skill> element in <available_skills>
+            2. Read the <skill-id> value inside it (e.g. "minimax-docx_workspace-namespaced")
+            3. Call the tool: load_skill_through_path(skillId="<skill-id>", path="SKILL.md")
+            4. Follow the returned instructions to complete the task
+
+            IMPORTANT: "load_skill_through_path" is a TOOL CALL, not a text response. You must \
+            invoke it as a function/tool, not output it as plain text. Always use the exact \
+            <skill-id> value — do not use the skill name alone.
+            """;
 
     // -----------------------------------------------------------------
     //  Instance state — populated by Builder.build()
@@ -386,7 +414,7 @@ public final class ClawBootstrap {
                 b.description(e.getDescription());
             }
             if (e.getSysPrompt() != null) {
-                b.sysPrompt(e.getSysPrompt());
+                b.sysPrompt(e.getSysPrompt() + SKILL_USAGE_GUIDANCE);
             }
             Path workspace =
                     e.getWorkspace() != null && !e.getWorkspace().isBlank()
@@ -418,6 +446,117 @@ public final class ClawBootstrap {
         }
     }
 
+    /**
+     * Applies sensible defaults for context management to prevent token overflow.
+     *
+     * <p>Configures {@link CompactionConfig} (conversation summarization when approaching token
+     * limits) and {@link ToolResultEvictionConfig} (eviction of oversized tool outputs) for all
+     * agents. These defaults are applied <em>before</em> per-agent and global customizers, so
+     * callers may still override via {@link Builder#configureAgent} or {@link
+     * Builder#configureAllAgents}.
+     *
+     * <p>Without these, the agent has no defense against context ballooning from large tool
+     * results (e.g. reading binary files) or long conversations, leading to HTTP 400 errors
+     * when the input token count exceeds the model's limit.
+     */
+    static void applyPawDefaults(HarnessAgent.Builder b) {
+        // Compaction: summarize conversation when estimated tokens exceed 100K.
+        // DeepSeek-V3.2 via SiliconFlow has a 163,840 token limit; 100K leaves ~60K headroom
+        // for system prompt + tool definitions + output tokens.
+        b.compaction(
+                CompactionConfig.builder()
+                        .triggerTokens(100_000)
+                        .triggerMessages(50)
+                        .keepMessages(20)
+                        .truncateArgs(CompactionConfig.TruncateArgsConfig.builder().build())
+                        .build());
+
+        // Tool result eviction: replace oversized tool outputs with a placeholder + file path.
+        // 40,000 chars ≈ 10K tokens at ~4 chars/token. Prevents single tool calls from
+        // dominating the context window.
+        b.toolResultEviction(
+                ToolResultEvictionConfig.builder()
+                        .maxResultChars(40_000)
+                        .previewChars(1_000)
+                        .build());
+
+        // Disable shell tool on Windows: LocalFilesystemWithShell hardcodes "sh -c" which
+        // doesn't exist on Windows. Without this, every execute() call fails with
+        // CreateProcess error=2.
+        if (isWindows()) {
+            b.disableShellTool();
+        }
+
+        // Rate-limit-resilient model retry config: SiliconFlow TPM (tokens-per-minute) windows
+        // reset every 60s. Default config (3 attempts, 2s backoff) exhausts all retries within
+        // ~6s — all attempts land in the same TPM window and fail. This config spreads retries
+        // across ~135s so at least some attempts hit a fresh TPM window.
+        //   Timeline: attempt@0s, retry1@5s, retry2@15s, retry3@35s, retry4@60s, retry5@60s
+        b.modelExecutionConfig(
+                ExecutionConfig.builder()
+                        .timeout(java.time.Duration.ofMinutes(5))
+                        .maxAttempts(6)
+                        .initialBackoff(java.time.Duration.ofSeconds(5))
+                        .maxBackoff(java.time.Duration.ofSeconds(60))
+                        .build());
+    }
+
+    private static boolean isWindows() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        return os.contains("win");
+    }
+
+    /**
+     * Logs all skills discovered for an agent across its skill repositories. Helps diagnose why a
+     * skill might not appear in the {@code <available_skills>} prompt block.
+     */
+    private static void logDiscoveredSkills(String agentId, HarnessAgent agent) {
+        List<AgentSkillRepository> repos = agent.getSkillRepositories();
+        if (repos == null || repos.isEmpty()) {
+            log.info("Agent '{}': no skill repositories configured", agentId);
+            return;
+        }
+        int total = 0;
+        for (AgentSkillRepository repo : repos) {
+            List<AgentSkill> skills;
+            try {
+                skills = repo.getAllSkills();
+            } catch (Exception e) {
+                log.warn(
+                        "Agent '{}': skill repo {} failed to load: {}",
+                        agentId,
+                        repo.getClass().getSimpleName(),
+                        e.getMessage());
+                continue;
+            }
+            if (skills == null || skills.isEmpty()) {
+                log.info(
+                        "Agent '{}': skill repo {} — 0 skills",
+                        agentId,
+                        repo.getRepositoryInfo().getType()
+                                + ":"
+                                + repo.getRepositoryInfo().getLocation());
+                continue;
+            }
+            for (AgentSkill skill : skills) {
+                total++;
+                log.info(
+                        "Agent '{}': discovered skill id='{}', name='{}', source='{}', repo={}",
+                        agentId,
+                        skill.getSkillId(),
+                        skill.getName(),
+                        skill.getSource(),
+                        repo.getRepositoryInfo().getType());
+            }
+        }
+        log.info(
+                "Agent '{}': {} skill(s) discovered across {} repositor{}",
+                agentId,
+                total,
+                repos.size(),
+                repos.size() == 1 ? "y" : "ies");
+    }
+
     // -----------------------------------------------------------------
     //  Builder
     // -----------------------------------------------------------------
@@ -436,6 +575,7 @@ public final class ClawBootstrap {
         private final List<Consumer<HarnessAgent.Builder>> globalConfigurators =
                 new java.util.ArrayList<>();
         private final Map<String, Channel> channels = new LinkedHashMap<>();
+        private io.agentscope.claw2.web.toolbus.ThinkingEventBus thinkingEventBus;
 
         private Builder() {}
 
@@ -495,6 +635,17 @@ public final class ClawBootstrap {
                     this.channels.put(c.channelId(), c);
                 }
             }
+            return this;
+        }
+
+        /**
+         * Sets the {@link io.agentscope.claw2.web.toolbus.ThinkingEventBus} for forwarding
+         * thinking-block events through the SSE stream. Optional — if not set, thinking events
+         * will not be published.
+         */
+        public Builder thinkingEventBus(
+                io.agentscope.claw2.web.toolbus.ThinkingEventBus thinkingEventBus) {
+            this.thinkingEventBus = thinkingEventBus;
             return this;
         }
 
@@ -584,7 +735,7 @@ public final class ClawBootstrap {
                     new SessionAgentManager(dam, amCfg, new SubagentRunRegistry(), sessionStore);
 
             ChannelManager channelMgr = new ChannelManager();
-            HarnessGateway gateway = HarnessGateway.create(sam, channelMgr);
+            HarnessGateway gateway = HarnessGateway.create(sam, channelMgr, thinkingEventBus);
             TaskRepository taskRepo = new DefaultTaskRepository();
             SessionsTool sessionsTool = new SessionsTool(sam, taskRepo, null, 0);
             OutboundTool outboundTool = new OutboundTool(channelMgr);
@@ -606,6 +757,7 @@ public final class ClawBootstrap {
 
                 HarnessAgent.Builder b = HarnessAgent.builder();
                 applyFileEntry(cwd, id, entry, b);
+                applyPawDefaults(b);
 
                 if (model != null) {
                     b.model(model);
@@ -628,6 +780,9 @@ public final class ClawBootstrap {
                 }
 
                 built.put(id, b.build());
+
+                // Log discovered skills for diagnostics
+                logDiscoveredSkills(id, built.get(id));
             }
 
             if (!built.containsKey(main)) {

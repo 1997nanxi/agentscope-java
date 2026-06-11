@@ -25,9 +25,15 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.runtime.session.SessionResetPolicy;
 import io.agentscope.claw2.runtime.session.SessionView;
 import io.agentscope.claw2.runtime.session.SpawnResult;
+import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.event.ThinkingBlockEndEvent;
+import io.agentscope.core.event.ThinkingBlockStartEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.state.AgentState;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.Gateway;
@@ -72,6 +78,7 @@ public final class HarnessGateway implements Gateway {
 
     private final SessionAgentManager sessionAgentManager;
     private final ChannelManager channelManager;
+    private final ThinkingEventBus thinkingEventBus;
 
     /** Primary agent, set via {@link #bindMainAgent}. Used as routing fallback. */
     private final AtomicReference<HarnessAgent> mainAgent = new AtomicReference<>();
@@ -110,24 +117,34 @@ public final class HarnessGateway implements Gateway {
 
     private final SessionTurnGate sessionTurnGate = new SessionTurnGate();
 
-    private HarnessGateway(SessionAgentManager sessionAgentManager, ChannelManager channelManager) {
+    private HarnessGateway(
+            SessionAgentManager sessionAgentManager,
+            ChannelManager channelManager,
+            ThinkingEventBus thinkingEventBus) {
         this.sessionAgentManager = Objects.requireNonNull(sessionAgentManager);
         this.channelManager = channelManager;
+        this.thinkingEventBus = thinkingEventBus;
     }
 
     /**
-     * Creates a gateway wired to the given {@link SessionAgentManager} and {@link ChannelManager}.
-     * Sets up the announce dispatcher and spawn interceptor on the session manager, and restores
-     * persisted MAIN session routing maps from the session store (if available).
+     * Creates a gateway wired to the given {@link SessionAgentManager}, {@link ChannelManager},
+     * and {@link ThinkingEventBus}. Sets up the announce dispatcher and spawn interceptor on the
+     * session manager, and restores persisted MAIN session routing maps from the session store
+     * (if available).
      *
      * @param sessionAgentManager session and agent lifecycle manager
      * @param channelManager channel registry for outbound delivery; may be null if outbound
      *     delivery is not needed
+     * @param thinkingEventBus event bus for forwarding thinking-block events to the SSE stream;
+     *     may be null if thinking chain display is not needed
      */
     public static HarnessGateway create(
-            SessionAgentManager sessionAgentManager, ChannelManager channelManager) {
+            SessionAgentManager sessionAgentManager,
+            ChannelManager channelManager,
+            ThinkingEventBus thinkingEventBus) {
         Objects.requireNonNull(sessionAgentManager, "sessionAgentManager");
-        HarnessGateway gateway = new HarnessGateway(sessionAgentManager, channelManager);
+        HarnessGateway gateway =
+                new HarnessGateway(sessionAgentManager, channelManager, thinkingEventBus);
         sessionAgentManager.setAnnounceDispatcher(gateway::tryDispatchAnnounce);
         sessionAgentManager.setSpawnInterceptor(gateway::onSpawn);
         gateway.restorePersistedMainSessions();
@@ -135,8 +152,9 @@ public final class HarnessGateway implements Gateway {
     }
 
     /** Creates a gateway without a channel manager (no outbound delivery support). */
-    public static HarnessGateway create(SessionAgentManager sessionAgentManager) {
-        return create(sessionAgentManager, null);
+    public static HarnessGateway create(
+            SessionAgentManager sessionAgentManager, ThinkingEventBus thinkingEventBus) {
+        return create(sessionAgentManager, null, thinkingEventBus);
     }
 
     /** The session agent manager used by this gateway. */
@@ -266,7 +284,18 @@ public final class HarnessGateway implements Gateway {
                         .put("msgContext", ctx)
                         .put("sessionKey", sessionKey)
                         .build();
-        return withGatedTurn(gateKey, () -> ha.call(messages, runtimeContext));
+        return withGatedTurn(gateKey, () -> {
+            return ha.streamEvents(messages, runtimeContext)
+                    .doOnNext(event -> publishThinkingEvent(sessionKey, event))
+                    .then(Mono.defer(() -> {
+                        AgentState state =
+                                ha.getDelegate().getAgentState(runtimeContext);
+                        List<Msg> stateCtx = state.getContext();
+                        Msg reply =
+                                stateCtx.isEmpty() ? null : stateCtx.get(stateCtx.size() - 1);
+                        return Mono.justOrEmpty(reply);
+                    }));
+        });
     }
 
     /**
@@ -346,7 +375,14 @@ public final class HarnessGateway implements Gateway {
         final OutboundAddress deliveryTarget = lastRoute;
 
         final String resolvedGateKey = gateKey;
-        withGatedTurn(resolvedGateKey, () -> ha.call(List.of(m), ctx))
+        withGatedTurn(resolvedGateKey, () -> ha.streamEvents(List.of(m), ctx)
+                        .then(Mono.defer(() -> {
+                            AgentState state = ha.getDelegate().getAgentState(ctx);
+                            List<Msg> stateCtx = state.getContext();
+                            Msg reply =
+                                    stateCtx.isEmpty() ? null : stateCtx.get(stateCtx.size() - 1);
+                            return Mono.justOrEmpty(reply);
+                        })))
                 .subscribe(
                         reply -> deliverAnnounceReply(deliveryTarget, reply),
                         err -> log.warn("Announce agent run failed: {}", err.toString()));
@@ -383,6 +419,31 @@ public final class HarnessGateway implements Gateway {
     // -----------------------------------------------------------------
     //  Internal helpers
     // -----------------------------------------------------------------
+
+    /**
+     * Publishes thinking-block events to the {@link ThinkingEventBus} for SSE forwarding.
+     * Silently ignores non-thinking events and errors.
+     */
+    private void publishThinkingEvent(String sessionKey, AgentEvent event) {
+        if (thinkingEventBus == null || event == null) {
+            return;
+        }
+        try {
+            if (event instanceof ThinkingBlockStartEvent start) {
+                thinkingEventBus.publish(
+                        ThinkingEventBus.ThinkingEvent.start(sessionKey, start.getBlockId()));
+            } else if (event instanceof ThinkingBlockDeltaEvent delta) {
+                thinkingEventBus.publish(
+                        ThinkingEventBus.ThinkingEvent.delta(
+                                sessionKey, delta.getBlockId(), delta.getDelta()));
+            } else if (event instanceof ThinkingBlockEndEvent end) {
+                thinkingEventBus.publish(
+                        ThinkingEventBus.ThinkingEvent.end(sessionKey, end.getBlockId()));
+            }
+        } catch (Exception e) {
+            log.debug("Failed to publish thinking event for session {}: {}", sessionKey, e.getMessage());
+        }
+    }
 
     private HarnessAgent resolveAgent(String agentId) {
         if (agentId != null && agentRegistry.containsKey(agentId)) {

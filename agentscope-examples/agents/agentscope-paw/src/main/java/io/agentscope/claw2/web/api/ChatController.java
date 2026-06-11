@@ -25,6 +25,7 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.web.attachment.AttachmentParserRegistry;
 import io.agentscope.claw2.web.attachment.ParserResult;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
+import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
@@ -86,6 +87,7 @@ public class ChatController {
     private final SessionAgentManager sessionAgentManager;
     private final AgentCatalogService catalogService;
     private final ToolEventBus toolEventBus;
+    private final ThinkingEventBus thinkingEventBus;
     private final AttachmentParserRegistry parserRegistry;
     private final ChannelManager channelManager;
     private final ChannelRouter router = new ChannelRouter(null);
@@ -94,11 +96,13 @@ public class ChatController {
             ClawBootstrap bootstrap,
             AgentCatalogService catalogService,
             ToolEventBus toolEventBus,
+            ThinkingEventBus thinkingEventBus,
             AttachmentParserRegistry parserRegistry) {
         this.gateway = bootstrap.gateway();
         this.sessionAgentManager = bootstrap.gateway().sessionAgentManager();
         this.catalogService = catalogService;
         this.toolEventBus = toolEventBus;
+        this.thinkingEventBus = thinkingEventBus;
         this.parserRegistry = parserRegistry;
         this.channelManager = bootstrap.channelManager();
     }
@@ -156,6 +160,14 @@ public class ChatController {
                                 .map(this::toToolFrame)
                                 .onErrorResume(ex -> Flux.empty())
                         : Flux.empty();
+        Flux<ServerSentEvent<String>> thinkingEvents =
+                existingSessionKey != null && thinkingEventBus != null
+                        ? thinkingEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toThinkingFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
 
         Mono<Flux<ServerSentEvent<String>>> agentCall =
                 executeChat(agentId, req.message(), req.attachments())
@@ -194,7 +206,8 @@ public class ChatController {
                                                                     ex.getMessage()))));
                                 });
 
-        return Flux.merge(toolEvents, Flux.from(agentCall.flatMapMany(f -> f)));
+        return Flux.merge(
+                toolEvents, thinkingEvents, Flux.from(agentCall.flatMapMany(f -> f)));
     }
 
     /** Returns the current session key for {@code agentId}, used by the UI on mount. */
@@ -203,14 +216,20 @@ public class ChatController {
         return Mono.fromCallable(
                 () -> {
                     String gateKey = resolveGateKey(agentId);
-                    if (gateKey == null) {
-                        return new CurrentSessionResponse(null, false);
+                    if (gateKey != null) {
+                        String sessionKey = findSessionKeyByGate(gateKey);
+                        if (sessionKey != null) {
+                            return new CurrentSessionResponse(sessionKey, true);
+                        }
                     }
-                    String sessionKey = findSessionKeyByGate(gateKey);
-                    if (sessionKey == null) {
-                        return new CurrentSessionResponse(null, false);
+                    // Fallback: gateKey lookup failed (e.g. routing drift after restart).
+                    // Return the most-recently-active MAIN session for this agent so the
+                    // UI can still show history instead of a blank screen.
+                    String fallback = findMostRecentMainSession(agentId);
+                    if (fallback != null) {
+                        return new CurrentSessionResponse(fallback, true);
                     }
-                    return new CurrentSessionResponse(sessionKey, true);
+                    return new CurrentSessionResponse(null, false);
                 });
     }
 
@@ -252,6 +271,23 @@ public class ChatController {
             data.put(isResult ? "toolResult" : "toolInput", payload);
         }
         return sse(isResult ? "tool_result" : "tool_call", data);
+    }
+
+    private ServerSentEvent<String> toThinkingFrame(ThinkingEventBus.ThinkingEvent e) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        String sseType =
+                switch (e.eventType()) {
+                    case "THINKING_BLOCK_START" -> "thinking_start";
+                    case "THINKING_BLOCK_DELTA" -> "thinking_delta";
+                    case "THINKING_BLOCK_END" -> "thinking_end";
+                    default -> "thinking";
+                };
+        data.put("type", sseType);
+        data.put("blockId", e.blockId());
+        if (e.delta() != null) {
+            data.put("delta", e.delta());
+        }
+        return sse(sseType, data);
     }
 
     /**
@@ -319,6 +355,22 @@ public class ChatController {
             return e.sessionKey();
         }
         return null;
+    }
+
+    /**
+     * Fallback for {@link #findSessionKeyByGate}: returns the sessionKey of the most recently
+     * active MAIN session. Used when the gateKey-based lookup fails (e.g. after a restart where
+     * routing mappings have not been fully restored).
+     */
+    private String findMostRecentMainSession(String agentId) {
+        SessionEntry best = null;
+        for (SessionEntry e : sessionAgentManager.allSessions()) {
+            if (e.kind() != SessionKind.MAIN) continue;
+            if (best == null || e.lastActivityMs() > best.lastActivityMs()) {
+                best = e;
+            }
+        }
+        return best != null ? best.sessionKey() : null;
     }
 
     /**

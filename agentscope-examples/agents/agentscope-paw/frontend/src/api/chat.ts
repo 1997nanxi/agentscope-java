@@ -16,13 +16,16 @@ export interface ChatRequest {
 }
 
 export interface ChatEvent {
-  type: 'token' | 'tool_call' | 'tool_result' | 'done' | 'error' | string;
+  type: 'token' | 'tool_call' | 'tool_result' | 'done' | 'error'
+    | 'thinking_start' | 'thinking_delta' | 'thinking_end' | string;
   data?: string;
   toolName?: string;
   toolInput?: string;
   toolResult?: string;
   error?: string;
   sessionKey?: string;
+  blockId?: string;
+  delta?: string;
 }
 
 export interface CurrentSession {

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AttachmentPayload, currentSession, stream } from '../api/chat';
 import { TurnEntry, turns as fetchTurns } from '../api/sessions';
 import ToolCallBlock from './ToolCallBlock';
+import ThinkingBlock from './ThinkingBlock';
 import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
 
 const S: Record<string, React.CSSProperties> = {
@@ -210,9 +211,24 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
           key = cur.sessionKey;
           exists = cur.exists;
         } else {
-          // We have a candidate; just check whether the backend has turns.
+          // We have a candidate from localStorage/URL; check whether the backend confirms.
           const cur = await currentSession(agentId);
-          exists = cur.exists && cur.sessionKey === key;
+          if (cur.exists) {
+            // Backend resolved a session — sync the key (handles gateKey drift after restart).
+            key = cur.sessionKey;
+            exists = true;
+            if (key) { try { localStorage.setItem(storageKey(agentId), key); } catch { /* ignore */ } }
+          } else if (key) {
+            // Fallback: backend doesn't confirm, but the stored key may still be valid
+            // (e.g. session persisted but routing map not fully restored after restart).
+            // Try fetching turns directly — if it succeeds the session is usable.
+            try {
+              await fetchTurns(agentId, key);
+              exists = true;
+            } catch {
+              exists = false;
+            }
+          }
         }
       } catch {
         // ignore — a missing session is fine, we just start empty
@@ -306,6 +322,27 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
             type: 'TOOL_RESULT', cacheKey: ck, messageId: replyMsg.id,
             toolName: evt.toolName ?? 'tool', toolResult: evt.toolResult ?? '',
           });
+        } else if (evt.type === 'thinking_start') {
+          if (evt.blockId) {
+            dispatch({
+              type: 'THINKING_START', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId,
+            });
+          }
+        } else if (evt.type === 'thinking_delta') {
+          if (evt.blockId && evt.delta) {
+            dispatch({
+              type: 'THINKING_DELTA', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId, delta: evt.delta,
+            });
+          }
+        } else if (evt.type === 'thinking_end') {
+          if (evt.blockId) {
+            dispatch({
+              type: 'THINKING_END', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId,
+            });
+          }
         } else if (evt.type === 'done') {
           accPending = false;
           if (evt.sessionKey) {
@@ -471,6 +508,13 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
             ...S.bubble,
             ...(m.role === 'user' ? S.user : m.role === 'system' ? S.system : S.assistant),
           }}>
+            {m.thinking && m.thinking.length > 0 && (
+              <div style={{ marginBottom: m.text || m.tools.length > 0 ? 10 : 0 }}>
+                {m.thinking.map(t => (
+                  <ThinkingBlock key={t.id} entry={t} />
+                ))}
+              </div>
+            )}
             {m.tools.length > 0 && (
               <div style={{ marginBottom: m.text ? 10 : 0 }}>
                 {m.tools.map(t => (

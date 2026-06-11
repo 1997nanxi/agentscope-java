@@ -341,6 +341,27 @@ public class LocalFilesystem implements AbstractFilesystem {
         }
     }
 
+    /**
+     * Writes content to a file, overwriting if it already exists.
+     *
+     * <p>Unlike {@link #write(RuntimeContext, String, String)}, this skips the existence check and
+     * replaces the file content unconditionally. Parent directories are still created if needed.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        Path resolved = resolvePath(runtimeContext, filePath);
+        try {
+            if (resolved.getParent() != null) {
+                Files.createDirectories(resolved.getParent());
+            }
+            Files.writeString(resolved, content, StandardCharsets.UTF_8);
+            return WriteResult.ok(filePath);
+        } catch (IOException e) {
+            return WriteResult.fail("Error writing file '" + filePath + "': " + e.getMessage());
+        }
+    }
+
     @Override
     public EditResult edit(
             RuntimeContext runtimeContext,

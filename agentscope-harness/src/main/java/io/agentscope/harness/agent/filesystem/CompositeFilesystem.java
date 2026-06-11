@@ -228,6 +228,23 @@ public class CompositeFilesystem implements AbstractFilesystem {
         return result;
     }
 
+    /**
+     * Routes overwrite writes to the appropriate backend based on path prefix. Unlike {@link
+     * #write}, this allows overwriting existing files — used by agents that need to fully rewrite
+     * files.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        RouteResult route = routeForPath(filePath);
+        WriteResult result =
+                route.backend().writeOrOverwrite(runtimeContext, route.backendPath(), content);
+        if (result.isSuccess() && route.routePrefix() != null) {
+            return WriteResult.ok(filePath);
+        }
+        return result;
+    }
+
     @Override
     public EditResult edit(
             RuntimeContext runtimeContext,

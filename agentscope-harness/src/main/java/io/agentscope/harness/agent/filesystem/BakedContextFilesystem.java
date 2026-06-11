@@ -63,6 +63,16 @@ public final class BakedContextFilesystem implements AbstractFilesystem {
         return delegate.write(bakedRc, filePath, content);
     }
 
+    /**
+     * Delegates overwrite writes with the baked RuntimeContext. Allows overwriting existing files
+     * in the wrapped filesystem.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        return delegate.writeOrOverwrite(bakedRc, filePath, content);
+    }
+
     @Override
     public EditResult edit(
             RuntimeContext runtimeContext,

@@ -273,6 +273,20 @@ public class RemoteFilesystem implements AbstractFilesystem {
         return WriteResult.ok(filePath);
     }
 
+    /**
+     * Writes content to a file, overwriting if it already exists. Uses last-write-wins semantics
+     * via {@code store.put()} (same as {@link #uploadFiles}), bypassing the CAS version check.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        List<String> ns = getNamespace(runtimeContext);
+        FileData fileData = FileData.create(content);
+        // Last-write-wins: unconditional put, same semantics as uploadFiles.
+        store.put(ns, filePath, fileDataToStoreValue(fileData));
+        return WriteResult.ok(filePath);
+    }
+
     /** Maximum CAS retry attempts for {@link #edit} under concurrent writers. */
     static final int EDIT_MAX_RETRIES = 5;
 

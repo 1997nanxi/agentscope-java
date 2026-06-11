@@ -65,12 +65,24 @@ public class FilesystemTool {
 
     @Tool(
             name = "write_file",
-            description = "Write content to a new file, creating parent directories if needed.")
+            description =
+                    "Write content to a file, creating parent directories if needed. By default,"
+                            + " only creates new files and errors if the file already exists. Set"
+                            + " overwrite=true to replace existing files.")
     public String writeFile(
             RuntimeContext runtimeContext,
             @ToolParam(name = "path", description = "Target file path") String path,
-            @ToolParam(name = "content", description = "File content to write") String content) {
-        WriteResult r = abstractFilesystem.write(runtimeContext, path, content);
+            @ToolParam(name = "content", description = "File content to write") String content,
+            @ToolParam(
+                            name = "overwrite",
+                            description =
+                                    "If true, overwrite existing file. Default: false (create-only).",
+                            required = false)
+                    Boolean overwrite) {
+        WriteResult r =
+                Boolean.TRUE.equals(overwrite)
+                        ? abstractFilesystem.writeOrOverwrite(runtimeContext, path, content)
+                        : abstractFilesystem.write(runtimeContext, path, content);
         return r.isSuccess() ? "Written to " + r.path() : "Error: " + r.error();
     }
 

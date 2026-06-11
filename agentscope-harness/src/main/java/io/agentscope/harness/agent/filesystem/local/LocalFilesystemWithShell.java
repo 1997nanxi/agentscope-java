@@ -318,8 +318,14 @@ public class LocalFilesystemWithShell extends LocalFilesystem implements Abstrac
 
         try {
             Path workDir = resolveExecuteCwd(runtimeContext);
+            // OS-adaptive shell selection: use "cmd.exe /c" on Windows, "sh -c" elsewhere.
+            // Windows lacks "sh" by default, so hardcoding it causes CreateProcess error=2.
+            String osName = System.getProperty("os.name", "").toLowerCase();
+            boolean isWindows = osName.contains("win");
             ProcessBuilder pb =
-                    new ProcessBuilder("sh", "-c", command)
+                    (isWindows
+                                    ? new ProcessBuilder("cmd.exe", "/c", command)
+                                    : new ProcessBuilder("sh", "-c", command))
                             .directory(workDir.toFile())
                             .redirectErrorStream(false);
 

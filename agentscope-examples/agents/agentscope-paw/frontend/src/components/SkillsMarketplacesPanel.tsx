@@ -32,7 +32,7 @@ const cardStyle: React.CSSProperties = {
   background: '#ffffff',
   border: '1px solid #e2e8f0',
   borderRadius: 12,
-  overflow: 'hidden',
+  overflowY: 'auto',
 };
 const cardHeaderStyle = (open: boolean): React.CSSProperties => ({
   padding: '14px 18px',

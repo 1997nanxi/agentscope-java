@@ -74,6 +74,21 @@ public interface AbstractFilesystem {
     WriteResult write(RuntimeContext runtimeContext, String filePath, String content);
 
     /**
+     * Write content to a file, overwriting if it already exists.
+     *
+     * <p>Unlike {@link #write(RuntimeContext, String, String)}, this method silently replaces the
+     * file content when the target path already exists. Use when the agent needs to fully rewrite
+     * a file (e.g. major restructuring, content reduction) where {@code edit} string-matching would
+     * be impractical.
+     *
+     * @param runtimeContext per-call agent runtime; {@link RuntimeContext#empty()} when none
+     * @param filePath absolute path where the file should be written
+     * @param content string content to write to the file
+     * @return WriteResult with path on success, or error on I/O failure
+     */
+    WriteResult writeOrOverwrite(RuntimeContext runtimeContext, String filePath, String content);
+
+    /**
      * Perform exact string replacements in an existing file.
      *
      * @param runtimeContext per-call agent runtime; {@link RuntimeContext#empty()} when none

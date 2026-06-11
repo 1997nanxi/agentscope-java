@@ -171,6 +171,16 @@ public class OverlayFilesystem implements AbstractFilesystem {
         return upper.write(runtimeContext, filePath, content);
     }
 
+    /**
+     * Overwrite writes always target the upper layer. Unlike {@link #write}, this allows
+     * overwriting existing files in the user-specific layer.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        return upper.writeOrOverwrite(runtimeContext, filePath, content);
+    }
+
     @Override
     public EditResult edit(
             RuntimeContext runtimeContext,

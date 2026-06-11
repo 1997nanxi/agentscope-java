@@ -185,6 +185,38 @@ public abstract class BaseSandboxFilesystem implements AbstractSandboxFilesystem
         return WriteResult.ok(filePath);
     }
 
+    /**
+     * Writes content to a file, overwriting if it already exists. Skips the existence check and
+     * directly uploads the content via {@link #uploadFiles}. Creates parent directories as needed.
+     */
+    @Override
+    public WriteResult writeOrOverwrite(
+            RuntimeContext runtimeContext, String filePath, String content) {
+        String escapedPath = FilesystemUtils.shellQuote(filePath);
+        String mkdirCmd = "mkdir -p \"$(dirname " + escapedPath + ")\" 2>&1";
+
+        ExecuteResponse mkdirResult = execute(runtimeContext, mkdirCmd, null);
+        if (mkdirResult.exitCode() != null && mkdirResult.exitCode() != 0) {
+            return WriteResult.fail("Failed to create directories for file '" + filePath + "'");
+        }
+
+        List<FileUploadResponse> responses =
+                uploadFiles(
+                        runtimeContext,
+                        List.of(
+                                Map.entry(
+                                        filePath,
+                                        content.getBytes(
+                                                java.nio.charset.StandardCharsets.UTF_8))));
+        if (responses.isEmpty() || !responses.get(0).isSuccess()) {
+            String err =
+                    responses.isEmpty() ? "upload returned no response" : responses.get(0).error();
+            return WriteResult.fail("Failed to write file '" + filePath + "': " + err);
+        }
+
+        return WriteResult.ok(filePath);
+    }
+
     @Override
     public EditResult edit(
             RuntimeContext runtimeContext,

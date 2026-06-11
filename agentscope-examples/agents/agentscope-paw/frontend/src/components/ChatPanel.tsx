@@ -4,6 +4,7 @@ import { AttachmentPayload, currentSession, stream } from '../api/chat';
 import { TurnEntry, turns as fetchTurns } from '../api/sessions';
 import ToolCallBlock from './ToolCallBlock';
 import ThinkingBlock from './ThinkingBlock';
+import MarkdownBubble from './MarkdownBubble';
 import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
 
 const S: Record<string, React.CSSProperties> = {
@@ -25,10 +26,10 @@ const S: Record<string, React.CSSProperties> = {
   empty: { color: '#94a3b8', fontSize: '0.95rem', textAlign: 'center', marginTop: 100 },
   bubble: {
     maxWidth: '78%', padding: '14px 18px', borderRadius: 14,
-    fontSize: '0.95rem', lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+    fontSize: '0.95rem', lineHeight: 1.6, wordBreak: 'break-word',
   },
   user: {
-    alignSelf: 'flex-end',
+    alignSelf: 'flex-end', whiteSpace: 'pre-wrap',
     background: 'linear-gradient(135deg,#6366f1 0%,#8b5cf6 100%)',
     color: '#ffffff',
     boxShadow: '0 2px 6px rgba(99,102,241,0.25)',
@@ -545,7 +546,11 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
                 ))}
               </div>
             )}
-            {m.text || (m.pending ? <span style={{ color: '#94a3b8' }}>…</span> : null)}
+            {m.text ? (
+              m.role === 'assistant'
+                ? <MarkdownBubble source={m.text} />
+                : m.text
+            ) : (m.pending ? <span style={{ color: '#94a3b8' }}>…</span> : null)}
           </div>
         ))}
       </div>

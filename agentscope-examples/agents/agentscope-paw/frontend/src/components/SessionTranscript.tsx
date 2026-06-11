@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { TurnEntry, turns, resetSession, deleteSession, markRead } from '../api/sessions';
 import { useNavigate } from 'react-router-dom';
 import ToolCallBlock from './ToolCallBlock';
+import MarkdownBubble from './MarkdownBubble';
 
 const S: Record<string, React.CSSProperties> = {
   root: { padding: '28px 32px', minWidth: 0, maxWidth: 1100 },
@@ -23,8 +24,8 @@ const S: Record<string, React.CSSProperties> = {
     boxShadow: '0 2px 6px rgba(99,102,241,0.25), inset 0 1px 0 rgba(255,255,255,0.18)',
   },
   meta: { fontSize: '0.82rem', color: '#94a3b8', fontFamily: 'monospace', marginBottom: 22 },
-  msg: { padding: '14px 18px', borderRadius: 12, marginBottom: 14, fontSize: '0.95rem', lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
-  user: { background: '#eef2ff', color: '#1e1b4b', borderLeft: '3px solid #6366f1' },
+  msg: { padding: '14px 18px', borderRadius: 12, marginBottom: 14, fontSize: '0.95rem', lineHeight: 1.6, wordBreak: 'break-word' },
+  user: { whiteSpace: 'pre-wrap', background: '#eef2ff', color: '#1e1b4b', borderLeft: '3px solid #6366f1' },
   assistant: { background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15,23,42,0.04)' },
   tool: { background: '#f8fafc', border: '1px dashed #cbd5e1', color: '#475569' },
   role: { fontSize: '0.74rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 600, marginBottom: 6 },
@@ -105,7 +106,9 @@ export default function SessionTranscript({ agentId, sessionKey }: { agentId: st
         return (
           <div key={t.id} style={{ ...S.msg, ...style }}>
             <div style={S.role}>{role}</div>
-            {t.content ?? ''}
+            {role === 'ASSISTANT' && t.content
+              ? <MarkdownBubble source={t.content} />
+              : (t.content ?? '')}
           </div>
         );
       })}

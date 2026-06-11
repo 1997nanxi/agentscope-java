@@ -18,6 +18,7 @@ package io.agentscope.claw2.web.config;
 import io.agentscope.claw2.runtime.ClawBootstrap;
 import io.agentscope.claw2.runtime.config.ChannelConfigEntry;
 import io.agentscope.claw2.web.scaffold.WorkspaceScaffolder;
+import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
 import io.agentscope.claw2.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.DashScopeChatModel;
@@ -201,12 +202,14 @@ public class BuilderConfig {
     // -----------------------------------------------------------------
 
     @Bean
-    public ClawBootstrap builderBootstrap(Optional<Model> modelOpt, ToolEventBus toolEventBus)
+    public ClawBootstrap builderBootstrap(
+            Optional<Model> modelOpt, ToolEventBus toolEventBus, ThinkingEventBus thinkingEventBus)
             throws IOException {
         Path home = resolveClawHome();
         ensureAgentscopeConfig(home);
 
-        ClawBootstrap.Builder builder = ClawBootstrap.builder().cwd(home);
+        ClawBootstrap.Builder builder =
+                ClawBootstrap.builder().cwd(home).thinkingEventBus(thinkingEventBus);
 
         if (modelOpt.isPresent()) {
             builder.model(modelOpt.get());

@@ -153,7 +153,9 @@ public class AgentSkillsController {
 
     @GetMapping("/workspace/{name}")
     public Mono<WorkspaceSkillDetail> getWorkspaceSkill(
-            @PathVariable("agentId") String agentId, @PathVariable("name") String name, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("name") String name,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -216,7 +218,9 @@ public class AgentSkillsController {
     @DeleteMapping("/workspace/{name}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public Mono<Void> deleteWorkspaceSkill(
-            @PathVariable("agentId") String agentId, @PathVariable("name") String name, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("name") String name,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromRunnable(
                 () -> {
@@ -262,7 +266,9 @@ public class AgentSkillsController {
 
     @GetMapping("/repositories/{index}/skills")
     public Mono<List<MarketSkillInfo>> listRepositorySkills(
-            @PathVariable("agentId") String agentId, @PathVariable("index") int index, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("index") int index,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -332,7 +338,9 @@ public class AgentSkillsController {
 
     @PostMapping("/workspace/install")
     public Mono<WorkspaceSkillInfo> installFromRepository(
-            @PathVariable("agentId") String agentId, @RequestBody InstallRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody InstallRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {

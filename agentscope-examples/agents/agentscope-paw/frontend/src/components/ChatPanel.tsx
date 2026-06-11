@@ -1,25 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { currentSession, stream } from '../api/chat';
+import { AttachmentPayload, currentSession, stream } from '../api/chat';
 import { TurnEntry, turns as fetchTurns } from '../api/sessions';
 import ToolCallBlock from './ToolCallBlock';
-
-type Role = 'user' | 'assistant' | 'system';
-
-interface ToolEntry {
-  id: string;
-  name: string;
-  input?: string;
-  result?: string;
-}
-
-interface Message {
-  id: string;
-  role: Role;
-  text: string;
-  tools: ToolEntry[];
-  pending?: boolean;
-}
+import ThinkingBlock from './ThinkingBlock';
+import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
 
 const S: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: '#f8fafc' },
@@ -75,10 +60,71 @@ const S: Record<string, React.CSSProperties> = {
     boxShadow: '0 2px 6px rgba(99,102,241,0.35), inset 0 1px 0 rgba(255,255,255,0.18)',
   },
   sendDisabled: { background: '#e2e8f0', color: '#94a3b8', cursor: 'not-allowed', boxShadow: 'none' },
+  attachmentBar: {
+    display: 'flex', flexWrap: 'wrap', gap: 8,
+    padding: '10px 28px 0', background: '#ffffff',
+  },
+  attachmentChip: {
+    display: 'flex', alignItems: 'center', gap: 6,
+    background: '#f1f5f9', border: '1px solid #e2e8f0',
+    borderRadius: 8, padding: '4px 8px', fontSize: '0.82rem', color: '#475569',
+  },
+  attachmentRemove: {
+    background: 'transparent', border: 'none', color: '#94a3b8',
+    cursor: 'pointer', fontSize: '1rem', lineHeight: 1, padding: '0 2px',
+  },
+  thumb: {
+    width: 36, height: 36, objectFit: 'cover' as const,
+    borderRadius: 4, border: '1px solid #e2e8f0',
+  },
+  attachBtn: {
+    background: '#ffffff', border: '1px solid #cbd5e1', color: '#64748b',
+    borderRadius: 10, cursor: 'pointer', padding: '0 12px',
+    fontSize: '1.1rem', display: 'flex', alignItems: 'center',
+  },
+  bubbleAttBar: {
+    display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8,
+  },
+  bubbleAttChip: {
+    display: 'flex', alignItems: 'center', gap: 4,
+    background: 'rgba(255,255,255,0.18)', borderRadius: 6, padding: '3px 8px',
+    fontSize: '0.8rem',
+  },
 };
 
 let counter = 0;
 const nextId = () => `m${Date.now().toString(36)}-${counter++}`;
+
+/** Max single-file size: 10 MB */
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+/** Max attachments per message */
+const MAX_ATTACHMENTS = 5;
+
+/**
+ * Reads a File as a base64 AttachmentPayload.
+ * Rejects with a user-friendly error when the file exceeds MAX_FILE_SIZE.
+ */
+function fileToAttachment(file: File): Promise<AttachmentPayload> {
+  if (file.size > MAX_FILE_SIZE) {
+    return Promise.reject(
+      new Error(`"${file.name}" exceeds 10 MB limit (${(file.size / 1024 / 1024).toFixed(1)} MB)`)
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      const commaIdx = result.indexOf(',');
+      resolve({
+        name: file.name || 'pasted-image.png',
+        mediaType: file.type || 'application/octet-stream',
+        data: result.slice(commaIdx + 1),
+      });
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+    reader.readAsDataURL(file);
+  });
+}
 
 const STORAGE_PREFIX = 'claw_chat_session:';
 const storageKey = (agentId: string) => `${STORAGE_PREFIX}${agentId}`;
@@ -112,13 +158,18 @@ function turnsToMessages(turns: TurnEntry[]): Message[] {
 export default function ChatPanel({ agentId }: { agentId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { state: chatState, dispatch } = useChatStore();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [sessionKey, setSessionKey] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Derive messages from the shared cache, keyed by agentId + sessionKey.
+  const ck = buildCacheKey(agentId, sessionKey);
+  const messages = chatState.sessions[ck] ?? [];
 
   const persistSession = useCallback((key: string | null) => {
     if (key) {
@@ -128,10 +179,22 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     }
   }, [agentId]);
 
+  const addAttachments = useCallback((newAtts: AttachmentPayload[]) => {
+    setAttachments(prev => {
+      const remaining = MAX_ATTACHMENTS - prev.length;
+      if (remaining <= 0) return prev;
+      return [...prev, ...newAtts.slice(0, remaining)];
+    });
+  }, []);
+
+  const removeAttachment = useCallback((index: number) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  }, []);
+
   // On agent change: pick a session (URL > localStorage > backend default) and rehydrate.
+  // Cached messages are shown immediately (no flash), then refreshed from backend.
   useEffect(() => {
     let cancelled = false;
-    setMessages([]);
     setInput('');
     setRestoring(true);
 
@@ -148,22 +211,44 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
           key = cur.sessionKey;
           exists = cur.exists;
         } else {
-          // We have a candidate; just check whether the backend has turns.
+          // We have a candidate from localStorage/URL; check whether the backend confirms.
           const cur = await currentSession(agentId);
-          exists = cur.exists && cur.sessionKey === key;
+          if (cur.exists) {
+            // Backend resolved a session — sync the key (handles gateKey drift after restart).
+            key = cur.sessionKey;
+            exists = true;
+            if (key) { try { localStorage.setItem(storageKey(agentId), key); } catch { /* ignore */ } }
+          } else if (key) {
+            // Fallback: backend doesn't confirm, but the stored key may still be valid
+            // (e.g. session persisted but routing map not fully restored after restart).
+            // Try fetching turns directly — if it succeeds the session is usable.
+            try {
+              await fetchTurns(agentId, key);
+              exists = true;
+            } catch {
+              exists = false;
+            }
+          }
         }
       } catch {
         // ignore — a missing session is fine, we just start empty
       }
       if (cancelled) return;
       setSessionKey(key);
+
+      // If backend has turns, fetch and update cache (cached messages shown instantly via derive).
       if (key && exists) {
+        const fetchKey = buildCacheKey(agentId, key);
+        dispatch({ type: 'SET_LOADING', cacheKey: fetchKey, loading: true });
         try {
           const list = await fetchTurns(agentId, key);
           if (cancelled) return;
-          setMessages(turnsToMessages(list));
+          dispatch({ type: 'SET_MESSAGES', cacheKey: fetchKey, messages: turnsToMessages(list) });
         } catch {
-          // tolerate failure: empty thread
+          // tolerate failure: cached or empty thread
+        }
+        if (!cancelled) {
+          dispatch({ type: 'SET_LOADING', cacheKey: fetchKey, loading: false });
         }
       }
       if (cancelled) return;
@@ -184,47 +269,82 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight });
   }, [messages]);
 
-  const canSend = useMemo(() => !busy && !restoring && input.trim().length > 0, [busy, restoring, input]);
+  const canSend = useMemo(
+    () => !busy && !restoring && (input.trim().length > 0 || attachments.length > 0),
+    [busy, restoring, input, attachments],
+  );
 
   async function handleSend() {
     if (!canSend) return;
     const text = input.trim();
     setInput('');
     setBusy(true);
-    const userMsg: Message = { id: nextId(), role: 'user', text, tools: [] };
+    const userMsg: Message = {
+      id: nextId(), role: 'user', text, tools: [],
+      attachments: attachments.length > 0 ? [...attachments] : undefined,
+    };
     const replyMsg: Message = { id: nextId(), role: 'assistant', text: '', tools: [], pending: true };
-    setMessages(prev => [...prev, userMsg, replyMsg]);
+    dispatch({ type: 'APPEND_MESSAGES', cacheKey: ck, messages: [userMsg, replyMsg] });
+
+    // Local accumulators so SSE handlers can build the next static patch
+    // without needing functional updates on the shared store.
+    let accText = '';
+    let accTools: ToolEntry[] = [];
+    let accPending = true;
 
     try {
-      for await (const evt of stream(agentId, { message: text, sessionKey: sessionKey ?? undefined })) {
+      const sentAttachments = attachments.length > 0 ? attachments : undefined;
+      setAttachments([]); // clear immediately after capturing
+      for await (const evt of stream(agentId, {
+        message: text,
+        sessionKey: sessionKey ?? undefined,
+        attachments: sentAttachments,
+      })) {
         if (evt.type === 'token') {
-          const chunk = evt.data ?? '';
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, text: m.text + chunk } : m));
+          accText += evt.data ?? '';
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { text: accText },
+          });
         } else if (evt.type === 'tool_call') {
           const entry: ToolEntry = {
             id: `${evt.toolName ?? 'tool'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             name: evt.toolName ?? 'tool',
             input: evt.toolInput,
           };
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, tools: [...m.tools, entry] } : m));
+          accTools = [...accTools, entry];
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { tools: accTools },
+          });
         } else if (evt.type === 'tool_result') {
-          setMessages(prev => prev.map(m => {
-            if (m.id !== replyMsg.id) return m;
-            const tools = [...m.tools];
-            for (let i = tools.length - 1; i >= 0; i--) {
-              if (tools[i].name === evt.toolName && !tools[i].result) {
-                tools[i] = { ...tools[i], result: evt.toolResult };
-                return { ...m, tools };
-              }
-            }
-            tools.push({
-              id: `${evt.toolName ?? 'tool'}-${Date.now()}`,
-              name: evt.toolName ?? 'tool',
-              result: evt.toolResult,
+          dispatch({
+            type: 'TOOL_RESULT', cacheKey: ck, messageId: replyMsg.id,
+            toolName: evt.toolName ?? 'tool', toolResult: evt.toolResult ?? '',
+          });
+        } else if (evt.type === 'thinking_start') {
+          if (evt.blockId) {
+            dispatch({
+              type: 'THINKING_START', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId,
             });
-            return { ...m, tools };
-          }));
+          }
+        } else if (evt.type === 'thinking_delta') {
+          if (evt.blockId && evt.delta) {
+            dispatch({
+              type: 'THINKING_DELTA', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId, delta: evt.delta,
+            });
+          }
+        } else if (evt.type === 'thinking_end') {
+          if (evt.blockId) {
+            dispatch({
+              type: 'THINKING_END', cacheKey: ck, messageId: replyMsg.id,
+              blockId: evt.blockId,
+            });
+          }
         } else if (evt.type === 'done') {
+          accPending = false;
           if (evt.sessionKey) {
             setSessionKey(evt.sessionKey);
             persistSession(evt.sessionKey);
@@ -234,18 +354,27 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
               setSearchParams(next, { replace: true });
             }
           }
-          setMessages(prev => prev.map(m => m.id === replyMsg.id ? { ...m, pending: false } : m));
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { pending: accPending },
+          });
         } else if (evt.type === 'error') {
-          setMessages(prev => prev.map(m => m.id === replyMsg.id
-            ? { ...m, pending: false, text: m.text + (m.text ? '\n' : '') + `[error] ${evt.error ?? 'unknown'}` }
-            : m));
+          accPending = false;
+          accText += (accText ? '\n' : '') + `[error] ${evt.error ?? 'unknown'}`;
+          dispatch({
+            type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+            patch: { pending: accPending, text: accText },
+          });
         }
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'stream failed';
-      setMessages(prev => prev.map(m => m.id === replyMsg.id
-        ? { ...m, pending: false, text: m.text + (m.text ? '\n' : '') + `[error] ${msg}` }
-        : m));
+      accPending = false;
+      accText += (accText ? '\n' : '') + `[error] ${msg}`;
+      dispatch({
+        type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
+        patch: { pending: accPending, text: accText },
+      });
     } finally {
       setBusy(false);
       inputRef.current?.focus();
@@ -259,17 +388,70 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     }
   }
 
+  /**
+   * Intercepts paste events on the textarea. When the clipboard contains files
+   * (e.g. a screenshot), reads them as attachments. Plain text paste is unaffected.
+   */
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const fileItems: DataTransferItem[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file') fileItems.push(item);
+    }
+    if (fileItems.length === 0) return; // plain text paste — let default happen
+    e.preventDefault();
+    const files = fileItems.map(item => item.getAsFile()).filter((f): f is File => f != null);
+    Promise.all(files.map(fileToAttachment))
+      .then(atts => addAttachments(atts))
+      .catch(err => {
+        const msg: Message = {
+          id: nextId(), role: 'system',
+          text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
+          tools: [],
+        };
+        dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
+      });
+  }
+
+  function handleAttachClick() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.style.display = 'none';
+    input.onchange = () => {
+      const files = Array.from(input.files ?? []);
+      Promise.all(files.map(fileToAttachment))
+        .then(atts => addAttachments(atts))
+        .catch(err => {
+          const msg: Message = {
+            id: nextId(), role: 'system',
+            text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
+            tools: [],
+          };
+          dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
+        })
+        .finally(() => input.remove());
+    };
+    document.body.appendChild(input);
+    input.click();
+  }
+
   function handleNewChat() {
     if (busy) return;
     if (messages.length > 0 && !confirm('Start a new chat? The current thread will be cleared (a /reset will be sent to the agent).')) {
       return;
     }
-    setMessages([{
-      id: nextId(),
-      role: 'system',
-      text: 'New chat started. Previous turns have been cleared.',
-      tools: [],
-    }]);
+    const newChatKey = buildCacheKey(agentId, sessionKey);
+    dispatch({
+      type: 'SET_MESSAGES', cacheKey: newChatKey,
+      messages: [{
+        id: nextId(),
+        role: 'system',
+        text: 'New chat started. Previous turns have been cleared.',
+        tools: [],
+      }],
+    });
     // Send /reset in the background so the harness clears its in-memory turn history too.
     (async () => {
       try {
@@ -326,6 +508,13 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
             ...S.bubble,
             ...(m.role === 'user' ? S.user : m.role === 'system' ? S.system : S.assistant),
           }}>
+            {m.thinking && m.thinking.length > 0 && (
+              <div style={{ marginBottom: m.text || m.tools.length > 0 ? 10 : 0 }}>
+                {m.thinking.map(t => (
+                  <ThinkingBlock key={t.id} entry={t} />
+                ))}
+              </div>
+            )}
             {m.tools.length > 0 && (
               <div style={{ marginBottom: m.text ? 10 : 0 }}>
                 {m.tools.map(t => (
@@ -338,18 +527,74 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
                 ))}
               </div>
             )}
+            {m.attachments && m.attachments.length > 0 && (
+              <div style={S.bubbleAttBar}>
+                {m.attachments.map((att, i) => (
+                  <span key={i} style={S.bubbleAttChip}>
+                    {att.mediaType.startsWith('image/') ? (
+                      <img
+                        src={`data:${att.mediaType};base64,${att.data}`}
+                        alt={att.name}
+                        style={{ ...S.thumb, width: 28, height: 28 }}
+                      />
+                    ) : (
+                      <span>📎</span>
+                    )}
+                    {att.name}
+                  </span>
+                ))}
+              </div>
+            )}
             {m.text || (m.pending ? <span style={{ color: '#94a3b8' }}>…</span> : null)}
           </div>
         ))}
       </div>
       <div style={S.composer}>
+        {attachments.length > 0 && (
+          <div style={S.attachmentBar}>
+            {attachments.map((att, i) => (
+              <div key={i} style={S.attachmentChip}>
+                {att.mediaType.startsWith('image/') ? (
+                  <img
+                    src={`data:${att.mediaType};base64,${att.data}`}
+                    alt={att.name}
+                    style={S.thumb}
+                  />
+                ) : (
+                  <span>📎</span>
+                )}
+                <span title={att.name}>
+                  {att.name.length > 20 ? att.name.slice(0, 18) + '…' : att.name}
+                </span>
+                <button
+                  type="button"
+                  style={S.attachmentRemove}
+                  onClick={() => removeAttachment(i)}
+                  title="Remove"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <button
+          type="button"
+          style={S.attachBtn}
+          onClick={handleAttachClick}
+          disabled={busy || restoring || attachments.length >= MAX_ATTACHMENTS}
+          title="Attach file"
+        >
+          📎
+        </button>
         <textarea
           ref={inputRef}
           style={S.textarea}
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={restoring ? 'Loading…' : `Message ${agentId}…`}
+          onPaste={handlePaste}
+          placeholder={restoring ? 'Loading…' : `Message ${agentId}… (paste image with Ctrl+V)`}
           rows={1}
           autoFocus
           disabled={restoring}

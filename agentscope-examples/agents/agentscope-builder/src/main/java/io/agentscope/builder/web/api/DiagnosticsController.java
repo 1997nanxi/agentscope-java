@@ -62,61 +62,75 @@ public class DiagnosticsController {
      */
     @GetMapping("/model")
     public Mono<Map<String, Object>> diagnoseModel() {
-        return Mono.fromCallable(() -> {
-            Map<String, Object> result = new LinkedHashMap<>();
+        return Mono.fromCallable(
+                () -> {
+                    Map<String, Object> result = new LinkedHashMap<>();
 
-            String maskedKey = apiKey != null && apiKey.length() > 8
-                    ? apiKey.substring(0, 6) + "***" + apiKey.substring(apiKey.length() - 4)
-                    : "[EMPTY/SHORT]";
-            result.put("apiKeyMasked", maskedKey);
-            result.put("apiKeyLength", apiKey != null ? apiKey.length() : 0);
-            result.put("baseUrl", baseUrl);
-            result.put("modelName", modelName);
+                    String maskedKey =
+                            apiKey != null && apiKey.length() > 8
+                                    ? apiKey.substring(0, 6)
+                                            + "***"
+                                            + apiKey.substring(apiKey.length() - 4)
+                                    : "[EMPTY/SHORT]";
+                    result.put("apiKeyMasked", maskedKey);
+                    result.put("apiKeyLength", apiKey != null ? apiKey.length() : 0);
+                    result.put("baseUrl", baseUrl);
+                    result.put("modelName", modelName);
 
-            String path = (endpointPath != null && !endpointPath.isBlank())
-                    ? endpointPath
-                    : "/chat/completions";
-            String url = baseUrl.endsWith("/")
-                    ? baseUrl.substring(0, baseUrl.length() - 1) + path
-                    : baseUrl + path;
-            result.put("requestUrl", url);
+                    String path =
+                            (endpointPath != null && !endpointPath.isBlank())
+                                    ? endpointPath
+                                    : "/chat/completions";
+                    String url =
+                            baseUrl.endsWith("/")
+                                    ? baseUrl.substring(0, baseUrl.length() - 1) + path
+                                    : baseUrl + path;
+                    result.put("requestUrl", url);
 
-            // Build minimal request body
-            String body = """
-                    {"model":"%s","messages":[{"role":"user","content":"hi"}],"max_tokens":5,"stream":false}
-                    """.formatted(modelName);
+                    // Build minimal request body
+                    String body =
+                            """
+                            {"model":"%s","messages":[{"role":"user","content":"hi"}],"max_tokens":5,"stream":false}
+                            """
+                                    .formatted(modelName);
 
-            try {
-                HttpClient client = HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(15))
-                        .build();
+                    try {
+                        HttpClient client =
+                                HttpClient.newBuilder()
+                                        .connectTimeout(Duration.ofSeconds(15))
+                                        .build();
 
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(url))
-                        .timeout(Duration.ofSeconds(30))
-                        .header("Authorization", "Bearer " + apiKey)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(body))
-                        .build();
+                        HttpRequest request =
+                                HttpRequest.newBuilder()
+                                        .uri(URI.create(url))
+                                        .timeout(Duration.ofSeconds(30))
+                                        .header("Authorization", "Bearer " + apiKey)
+                                        .header("Content-Type", "application/json")
+                                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                                        .build();
 
-                log.info("[diag] Sending test request to {}", url);
-                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                        log.info("[diag] Sending test request to {}", url);
+                        HttpResponse<String> response =
+                                client.send(request, HttpResponse.BodyHandlers.ofString());
 
-                result.put("httpStatus", response.statusCode());
-                String responseBody = response.body();
-                // Truncate long responses
-                result.put("responseBody", responseBody != null && responseBody.length() > 500
-                        ? responseBody.substring(0, 500) + "..." : responseBody);
-                result.put("success", response.statusCode() == 200);
+                        result.put("httpStatus", response.statusCode());
+                        String responseBody = response.body();
+                        // Truncate long responses
+                        result.put(
+                                "responseBody",
+                                responseBody != null && responseBody.length() > 500
+                                        ? responseBody.substring(0, 500) + "..."
+                                        : responseBody);
+                        result.put("success", response.statusCode() == 200);
 
-                log.info("[diag] Response: status={}", response.statusCode());
-            } catch (Exception e) {
-                result.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
-                result.put("success", false);
-                log.warn("[diag] Request failed", e);
-            }
+                        log.info("[diag] Response: status={}", response.statusCode());
+                    } catch (Exception e) {
+                        result.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+                        result.put("success", false);
+                        log.warn("[diag] Request failed", e);
+                    }
 
-            return result;
-        });
+                    return result;
+                });
     }
 }

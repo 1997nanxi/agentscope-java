@@ -120,7 +120,8 @@ public class AgentWorkspaceController {
     // -----------------------------------------------------------------
 
     @GetMapping
-    public Mono<WorkspaceSummary> summary(@PathVariable("agentId") String agentId, Authentication auth) {
+    public Mono<WorkspaceSummary> summary(
+            @PathVariable("agentId") String agentId, Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -226,7 +227,9 @@ public class AgentWorkspaceController {
 
     @GetMapping("/file")
     public Mono<String> readFile(
-            @PathVariable("agentId") String agentId, @RequestParam("path") String path, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestParam("path") String path,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -355,7 +358,9 @@ public class AgentWorkspaceController {
 
     @PostMapping("/file/move")
     public Mono<FileNode> moveNode(
-            @PathVariable("agentId") String agentId, @RequestBody MoveRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody MoveRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -399,7 +404,9 @@ public class AgentWorkspaceController {
     @DeleteMapping("/file")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public Mono<Void> deleteNode(
-            @PathVariable("agentId") String agentId, @RequestParam("path") String path, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestParam("path") String path,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromRunnable(
                 () -> {
@@ -586,7 +593,9 @@ public class AgentWorkspaceController {
     @PostMapping("/subagents/from-agent")
     @ResponseStatus(HttpStatus.CREATED)
     public Mono<SubagentInfo> createSubagentFromAgent(
-            @PathVariable("agentId") String agentId, @RequestBody FromAgentRequest req, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @RequestBody FromAgentRequest req,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -647,7 +656,9 @@ public class AgentWorkspaceController {
     @DeleteMapping("/subagents/{name}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public Mono<Void> deleteSubagent(
-            @PathVariable("agentId") String agentId, @PathVariable("name") String name, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("name") String name,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromRunnable(
                 () -> {

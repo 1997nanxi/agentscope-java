@@ -6,6 +6,8 @@ spring:
     name: agentscope-claw
   webflux:
     static-path-pattern: /**
+  codec:
+    max-in-memory-size: 100MB
   resources:
     static-locations:
       - classpath:/static/
@@ -36,11 +38,12 @@ claw:
   #
   # 2) DashScope (Alibaba Cloud / 通义千问)
   #    Set DASHSCOPE_API_KEY env var or override api-key below.
-  #
+  # deepseek-ai/DeepSeek-V3.2  Qwen/Qwen3.5-35B-A3B
+  # deepseek-ai/DeepSeek-R1
   openai:
     api-key: ${AGENTSCOPE_PAW_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
     base-url: ${AGENTSCOPE_PAW_BASE_URL:https://api.siliconflow.cn/v1}
-    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:deepseek-ai/DeepSeek-V3.2}
+    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:deepseek-ai/DeepSeek-V3}
     stream: true
     # endpoint-path is optional; override only if the provider uses a
     # non-standard path (e.g. /v4/chat/completions). Leave blank for default.

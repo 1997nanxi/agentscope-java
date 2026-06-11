@@ -16,35 +16,38 @@ import ChannelsHubPage from './pages/ChannelsHubPage';
 import ChannelDetailPage from './pages/ChannelDetailPage';
 import AppShell from './components/AppShell';
 import AgentLayout from './components/AgentLayout';
+import { ChatProvider } from './stores/ChatStore';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/" element={<Navigate to="/agents" replace />} />
-          <Route path="/agents" element={<AgentsHubPage />} />
-          <Route path="/agents/new" element={<AgentCreatePage />} />
+    <ChatProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/" element={<Navigate to="/agents" replace />} />
+            <Route path="/agents" element={<AgentsHubPage />} />
+            <Route path="/agents/new" element={<AgentCreatePage />} />
 
-          <Route path="/channels" element={<ChannelsHubPage />} />
-          <Route path="/channels/:channelId" element={<ChannelDetailPage />} />
+            <Route path="/channels" element={<ChannelsHubPage />} />
+            <Route path="/channels/:channelId" element={<ChannelDetailPage />} />
 
-          <Route path="/agents/:id" element={<AgentLayout />}>
-            <Route index element={<Navigate to="chat" replace />} />
-            <Route path="chat" element={<AgentChatPage />} />
-            <Route path="workspace" element={<AgentWorkspacePage />} />
-            <Route path="skills" element={<AgentSkillsPage />} />
-            <Route path="subagents" element={<AgentSubagentsPage />} />
-            <Route path="tools" element={<AgentToolsPage />} />
-            <Route path="sessions" element={<AgentSessionsPage />} />
-            <Route path="sessions/:key" element={<AgentSessionDetailPage />} />
-            <Route path="channels" element={<AgentChannelsPage />} />
-            <Route path="settings" element={<AgentSettingsPage />} />
+            <Route path="/agents/:id" element={<AgentLayout />}>
+              <Route index element={<Navigate to="chat" replace />} />
+              <Route path="chat" element={<AgentChatPage />} />
+              <Route path="workspace" element={<AgentWorkspacePage />} />
+              <Route path="skills" element={<AgentSkillsPage />} />
+              <Route path="subagents" element={<AgentSubagentsPage />} />
+              <Route path="tools" element={<AgentToolsPage />} />
+              <Route path="sessions" element={<AgentSessionsPage />} />
+              <Route path="sessions/:key" element={<AgentSessionDetailPage />} />
+              <Route path="channels" element={<AgentChannelsPage />} />
+              <Route path="settings" element={<AgentSettingsPage />} />
+            </Route>
+
+            <Route path="*" element={<Navigate to="/agents" replace />} />
           </Route>
-
-          <Route path="*" element={<Navigate to="/agents" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+        </Routes>
+      </BrowserRouter>
+    </ChatProvider>
   </React.StrictMode>,
 );

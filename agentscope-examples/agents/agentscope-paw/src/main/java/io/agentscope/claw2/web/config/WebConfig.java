@@ -19,12 +19,16 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerCodecConfigurer;
+import org.springframework.web.reactive.config.WebFluxConfigurer;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
 /**
- * WebFlux router configuration for the React SPA fallback.
+ * WebFlux router configuration for the React SPA fallback
+ * and codec buffer sizing for large JSON request bodies
+ * (e.g. chat messages with base64-encoded PDF attachments).
  *
  * <p>Any request that:
  * <ul>
@@ -37,7 +41,15 @@ import org.springframework.web.reactive.function.server.ServerResponse;
  * resource handler from {@code classpath:/static/}.
  */
 @Configuration
-public class WebConfig {
+public class WebConfig implements WebFluxConfigurer {
+
+    /** Allow up to 100 MB JSON bodies so large base64 attachments are not rejected with 413. */
+    private static final int MAX_IN_MEMORY_SIZE = 100 * 1024 * 1024;
+
+    @Override
+    public void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {
+        configurer.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE);
+    }
 
     @Bean
     public RouterFunction<ServerResponse> spaFallback() {

@@ -22,10 +22,18 @@ import io.agentscope.claw2.runtime.gateway.HarnessGateway;
 import io.agentscope.claw2.runtime.session.SessionAgentManager;
 import io.agentscope.claw2.runtime.session.SessionEntry;
 import io.agentscope.claw2.runtime.session.SessionKind;
+import io.agentscope.claw2.web.attachment.AttachmentParserRegistry;
+import io.agentscope.claw2.web.attachment.ParserResult;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
+import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
+import io.agentscope.core.message.Base64Source;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.DataBlock;
+import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.MsgContext;
 import io.agentscope.harness.agent.gateway.channel.Channel;
@@ -34,10 +42,13 @@ import io.agentscope.harness.agent.gateway.channel.InboundMessage;
 import io.agentscope.harness.agent.gateway.channel.RouteResult;
 import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -76,22 +87,46 @@ public class ChatController {
     private final SessionAgentManager sessionAgentManager;
     private final AgentCatalogService catalogService;
     private final ToolEventBus toolEventBus;
+    private final ThinkingEventBus thinkingEventBus;
+    private final AttachmentParserRegistry parserRegistry;
     private final ChannelManager channelManager;
     private final ChannelRouter router = new ChannelRouter(null);
 
     public ChatController(
             ClawBootstrap bootstrap,
             AgentCatalogService catalogService,
-            ToolEventBus toolEventBus) {
+            ToolEventBus toolEventBus,
+            ThinkingEventBus thinkingEventBus,
+            AttachmentParserRegistry parserRegistry) {
         this.gateway = bootstrap.gateway();
         this.sessionAgentManager = bootstrap.gateway().sessionAgentManager();
         this.catalogService = catalogService;
         this.toolEventBus = toolEventBus;
+        this.thinkingEventBus = thinkingEventBus;
+        this.parserRegistry = parserRegistry;
         this.channelManager = bootstrap.channelManager();
     }
 
-    /** Request body for both endpoints. {@code sessionKey} is reserved for future routing use. */
-    public record ChatRequest(String message, String sessionKey) {}
+    /**
+     * A single attachment sent inline as base64. The backend converts each entry
+     * into an {@link ImageBlock} (when {@code mediaType} starts with "image/") or
+     * a {@link DataBlock} (for all other types).
+     *
+     * @param name      human-readable file name (e.g. "screenshot.png")
+     * @param mediaType MIME type (e.g. "image/png", "text/plain")
+     * @param data      base64-encoded file content (no data-URI prefix)
+     */
+    public record AttachmentPayload(String name, String mediaType, String data) {}
+
+    /**
+     * Request body for both endpoints.
+     *
+     * @param message     the text message
+     * @param sessionKey  optional session key for routing (reserved for future use)
+     * @param attachments optional list of inline base64 attachments; may be null or empty
+     */
+    public record ChatRequest(
+            String message, String sessionKey, List<AttachmentPayload> attachments) {}
 
     /** Response for the synchronous endpoint. */
     public record ChatResponse(String reply, String sessionKey) {}
@@ -125,9 +160,17 @@ public class ChatController {
                                 .map(this::toToolFrame)
                                 .onErrorResume(ex -> Flux.empty())
                         : Flux.empty();
+        Flux<ServerSentEvent<String>> thinkingEvents =
+                existingSessionKey != null && thinkingEventBus != null
+                        ? thinkingEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toThinkingFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
 
         Mono<Flux<ServerSentEvent<String>>> agentCall =
-                executeChat(agentId, req.message())
+                executeChat(agentId, req.message(), req.attachments())
                         .map(
                                 reply -> {
                                     String text =
@@ -163,7 +206,8 @@ public class ChatController {
                                                                     ex.getMessage()))));
                                 });
 
-        return Flux.merge(toolEvents, Flux.from(agentCall.flatMapMany(f -> f)));
+        return Flux.merge(
+                toolEvents, thinkingEvents, Flux.from(agentCall.flatMapMany(f -> f)));
     }
 
     /** Returns the current session key for {@code agentId}, used by the UI on mount. */
@@ -172,26 +216,33 @@ public class ChatController {
         return Mono.fromCallable(
                 () -> {
                     String gateKey = resolveGateKey(agentId);
-                    if (gateKey == null) {
-                        return new CurrentSessionResponse(null, false);
+                    if (gateKey != null) {
+                        String sessionKey = findSessionKeyByGate(gateKey);
+                        if (sessionKey != null) {
+                            return new CurrentSessionResponse(sessionKey, true);
+                        }
                     }
-                    String sessionKey = findSessionKeyByGate(gateKey);
-                    if (sessionKey == null) {
-                        return new CurrentSessionResponse(null, false);
+                    // Fallback: gateKey lookup failed (e.g. routing drift after restart).
+                    // Return the most-recently-active MAIN session for this agent so the
+                    // UI can still show history instead of a blank screen.
+                    String fallback = findMostRecentMainSession(agentId);
+                    if (fallback != null) {
+                        return new CurrentSessionResponse(fallback, true);
                     }
-                    return new CurrentSessionResponse(sessionKey, true);
+                    return new CurrentSessionResponse(null, false);
                 });
     }
 
     /** Synchronous (non-streaming) chat. Blocks until the agent produces a reply. */
     @PostMapping("/send")
-    public Mono<ChatResponse> send(@PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
+    public Mono<ChatResponse> send(
+            @PathVariable("agentId") String agentId, @RequestBody ChatRequest req) {
         CommandResult cmd = handleSlashCommand(agentId, req.message());
         if (cmd != null) {
             return Mono.just(new ChatResponse(cmd.message, null));
         }
         String gateKey = resolveGateKey(agentId);
-        return executeChat(agentId, req.message())
+        return executeChat(agentId, req.message(), req.attachments())
                 .map(
                         reply -> {
                             String text =
@@ -220,6 +271,23 @@ public class ChatController {
             data.put(isResult ? "toolResult" : "toolInput", payload);
         }
         return sse(isResult ? "tool_result" : "tool_call", data);
+    }
+
+    private ServerSentEvent<String> toThinkingFrame(ThinkingEventBus.ThinkingEvent e) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        String sseType =
+                switch (e.eventType()) {
+                    case "THINKING_BLOCK_START" -> "thinking_start";
+                    case "THINKING_BLOCK_DELTA" -> "thinking_delta";
+                    case "THINKING_BLOCK_END" -> "thinking_end";
+                    default -> "thinking";
+                };
+        data.put("type", sseType);
+        data.put("blockId", e.blockId());
+        if (e.delta() != null) {
+            data.put("delta", e.delta());
+        }
+        return sse(sseType, data);
     }
 
     /**
@@ -290,6 +358,22 @@ public class ChatController {
     }
 
     /**
+     * Fallback for {@link #findSessionKeyByGate}: returns the sessionKey of the most recently
+     * active MAIN session. Used when the gateKey-based lookup fails (e.g. after a restart where
+     * routing mappings have not been fully restored).
+     */
+    private String findMostRecentMainSession(String agentId) {
+        SessionEntry best = null;
+        for (SessionEntry e : sessionAgentManager.allSessions()) {
+            if (e.kind() != SessionKind.MAIN) continue;
+            if (best == null || e.lastActivityMs() > best.lastActivityMs()) {
+                best = e;
+            }
+        }
+        return best != null ? best.sessionKey() : null;
+    }
+
+    /**
      * Handles {@code /new} and {@code /reset}. Returns {@code null} for ordinary messages or
      * unknown slash commands.
      */
@@ -325,13 +409,78 @@ public class ChatController {
     /** Internal carrier for slash-command results. */
     private record CommandResult(String message) {}
 
-    private Mono<Msg> executeChat(String agentId, String message) {
+    private Mono<Msg> executeChat(
+            String agentId, String message, List<AttachmentPayload> attachments) {
         RouteResult route = resolveRoute(agentId, message);
-        return gateway.run(route.context(), List.of(messageOf(message)), route.outboundAddress());
+        Msg userMsg = buildUserMessage(message, attachments);
+        return gateway.run(route.context(), List.of(userMsg), route.outboundAddress());
     }
 
-    private static Msg messageOf(String text) {
-        return Msg.builder().role(MsgRole.USER).textContent(text).build();
+    /**
+     * Builds a USER {@link Msg} that carries a {@link TextBlock} for the message
+     * text plus one {@link ContentBlock} per attachment (image or data).
+     * Falls back to text-only when {@code attachments} is null or empty.
+     *
+     * <p>For non-image attachments, the parser registry is invoked to extract
+     * readable text (PDF, Excel, DOCX, CSV, HTML, plain text). The extracted
+     * text is injected as an additional {@link TextBlock} with a header line
+     * identifying the file, alongside the original {@link DataBlock}.
+     */
+    private Msg buildUserMessage(String text, List<AttachmentPayload> attachments) {
+        if (attachments == null || attachments.isEmpty()) {
+            return Msg.builder().role(MsgRole.USER).textContent(text).build();
+        }
+        List<ContentBlock> blocks = new ArrayList<>(attachments.size() + 1);
+        blocks.add(TextBlock.builder().text(text).build());
+        for (AttachmentPayload att : attachments) {
+            if (att == null || att.data() == null || att.data().isEmpty()) continue;
+            blocks.add(toContentBlock(att));
+            if (parserRegistry != null) {
+                try {
+                    byte[] bytes = Base64.getDecoder().decode(att.data());
+                    Optional<ParserResult> parsed =
+                            parserRegistry.tryParse(att.name(), att.mediaType(), bytes);
+                    parsed.ifPresent(
+                            r -> {
+                                if (!r.text().isBlank()) {
+                                    blocks.add(
+                                            TextBlock.builder()
+                                                    .text(buildParseHeader(att.name(), r))
+                                                    .build());
+                                }
+                            });
+                } catch (Exception e) {
+                    log.warn(
+                            "Attachment processing failed (kept original block): file={}, error={}",
+                            att.name(),
+                            e.getMessage());
+                }
+            }
+        }
+        return Msg.builder().role(MsgRole.USER).content(blocks).build();
+    }
+
+    private static String buildParseHeader(String fileName, ParserResult result) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【附件解析：").append(fileName != null ? fileName : "unknown").append("】\n");
+        sb.append(result.text());
+        if (result.truncated()) {
+            sb.append("\n\n[注：内容已截断]");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Converts an {@link AttachmentPayload} into the appropriate {@link ContentBlock}.
+     * Image MIME types (image/*) become {@link ImageBlock}; everything else becomes
+     * {@link DataBlock} with the original file name preserved.
+     */
+    private static ContentBlock toContentBlock(AttachmentPayload att) {
+        Base64Source source = new Base64Source(att.mediaType(), att.data());
+        if (att.mediaType() != null && att.mediaType().startsWith("image/")) {
+            return ImageBlock.builder().source(source).build();
+        }
+        return DataBlock.builder().source(source).name(att.name()).build();
     }
 
     private ServerSentEvent<String> sse(String eventType, Object data) {

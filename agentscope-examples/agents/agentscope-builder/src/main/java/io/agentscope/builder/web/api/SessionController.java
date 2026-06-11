@@ -123,7 +123,9 @@ public class SessionController {
 
     @GetMapping("/{key}")
     public Mono<List<SessionTurnParser.TurnEntry>> turns(
-            @PathVariable("agentId") String agentId, @PathVariable("key") String key, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("key") String key,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -135,7 +137,9 @@ public class SessionController {
 
     @PostMapping("/{key}/reset")
     public Mono<ResetResult> reset(
-            @PathVariable("agentId") String agentId, @PathVariable("key") String key, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("key") String key,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -147,7 +151,9 @@ public class SessionController {
 
     @PatchMapping("/{key}/read")
     public Mono<ReadStateResult> markRead(
-            @PathVariable("agentId") String agentId, @PathVariable("key") String key, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("key") String key,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromCallable(
                 () -> {
@@ -160,7 +166,9 @@ public class SessionController {
     @DeleteMapping("/{key}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public Mono<Void> delete(
-            @PathVariable("agentId") String agentId, @PathVariable("key") String key, Authentication auth) {
+            @PathVariable("agentId") String agentId,
+            @PathVariable("key") String key,
+            Authentication auth) {
         String userId = (String) auth.getPrincipal();
         return Mono.fromRunnable(
                 () -> {

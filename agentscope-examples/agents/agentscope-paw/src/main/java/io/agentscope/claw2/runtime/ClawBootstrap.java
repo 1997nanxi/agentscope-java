@@ -480,12 +480,9 @@ public final class ClawBootstrap {
                         .previewChars(1_000)
                         .build());
 
-        // Disable shell tool on Windows: LocalFilesystemWithShell hardcodes "sh -c" which
-        // doesn't exist on Windows. Without this, every execute() call fails with
-        // CreateProcess error=2.
-        if (isWindows()) {
-            b.disableShellTool();
-        }
+        // Shell tool is now enabled on all platforms including Windows.
+        // LocalFilesystemWithShell.execute() uses OS-adaptive shell selection:
+        // "cmd.exe /c" on Windows, "sh -c" on Unix/Linux/macOS.
 
         // Rate-limit-resilient model retry config: SiliconFlow TPM (tokens-per-minute) windows
         // reset every 60s. Default config (3 attempts, 2s backoff) exhausts all retries within
@@ -501,10 +498,8 @@ public final class ClawBootstrap {
                         .build());
     }
 
-    private static boolean isWindows() {
-        String os = System.getProperty("os.name", "").toLowerCase();
-        return os.contains("win");
-    }
+    // isWindows() removed — shell tool now works on all platforms via OS-adaptive
+    // shell selection in LocalFilesystemWithShell.
 
     /**
      * Logs all skills discovered for an agent across its skill repositories. Helps diagnose why a

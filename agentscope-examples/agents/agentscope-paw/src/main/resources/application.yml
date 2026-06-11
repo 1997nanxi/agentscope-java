@@ -43,7 +43,7 @@ claw:
   openai:
     api-key: ${AGENTSCOPE_PAW_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
     base-url: ${AGENTSCOPE_PAW_BASE_URL:https://api.siliconflow.cn/v1}
-    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:deepseek-ai/DeepSeek-V3}
+    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:Qwen/Qwen3.6-27B}
     stream: true
     # endpoint-path is optional; override only if the provider uses a
     # non-standard path (e.g. /v4/chat/completions). Leave blank for default.

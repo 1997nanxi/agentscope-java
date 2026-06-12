@@ -7,6 +7,213 @@ import ThinkingBlock from './ThinkingBlock';
 import MarkdownBubble from './MarkdownBubble';
 import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
 
+/** Memoized markdown bubble to skip reconciliation when source hasn't changed */
+const MemoMarkdownBubble = React.memo(MarkdownBubble);
+
+/** Memoized message bubble — skips re-render when its content hasn't changed */
+const MessageBubble = React.memo(({ m }: { m: Message }) => (
+  <div style={{
+    ...S.bubble,
+    ...(m.role === 'user' ? S.user : m.role === 'system' ? S.system : S.assistant),
+  }}>
+    {m.thinking && m.thinking.length > 0 && (
+      <div style={{ marginBottom: m.text || m.tools.length > 0 ? 10 : 0 }}>
+        {m.thinking.map(t => (
+          <ThinkingBlock key={t.id} entry={t} />
+        ))}
+      </div>
+    )}
+    {m.tools.length > 0 && (
+      <div style={{ marginBottom: m.text ? 10 : 0 }}>
+        {m.tools.map(t => (
+          <ToolCallBlock
+            key={t.id}
+            toolName={t.name}
+            toolCallId={t.id}
+            result={t.result}
+          />
+        ))}
+      </div>
+    )}
+    {m.attachments && m.attachments.length > 0 && (
+      <div style={S.bubbleAttBar}>
+        {m.attachments.map((att, i) => (
+          <span key={i} style={S.bubbleAttChip}>
+            {att.mediaType.startsWith('image/') ? (
+              <img
+                src={`data:${att.mediaType};base64,${att.data}`}
+                alt={att.name}
+                style={{ ...S.thumb, width: 28, height: 28 }}
+              />
+            ) : (
+              <span>📎</span>
+            )}
+            {att.name}
+          </span>
+        ))}
+      </div>
+    )}
+    {m.text ? (
+      m.role === 'assistant'
+        ? <MemoMarkdownBubble source={m.text} />
+        : m.text
+    ) : (m.pending ? <span style={{ color: '#94a3b8' }}>…</span> : null)}
+  </div>
+));
+
+/** Isolated composer sub-component so textarea input doesn't re-render the message thread */
+function Composer({
+  agentId,
+  sessionKey,
+  busy,
+  restoring,
+  canSend,
+  onSend,
+  inputRef,
+}: {
+  agentId: string;
+  sessionKey: string | null;
+  busy: boolean;
+  restoring: boolean;
+  canSend: boolean;
+  onSend: () => void;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}) {
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
+
+  const addAttachments = useCallback((newAtts: AttachmentPayload[]) => {
+    setAttachments(prev => {
+      const remaining = MAX_ATTACHMENTS - prev.length;
+      if (remaining <= 0) return prev;
+      return [...prev, ...newAtts.slice(0, remaining)];
+    });
+  }, []);
+
+  const removeAttachment = useCallback((index: number) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleSendInternal = useCallback(() => {
+    if (input.trim() || attachments.length > 0) {
+      // Expose current values via ref for parent to read before clearing
+      (inputRef.current as unknown as { _raw?: string })?._raw !== undefined ||
+        Object.defineProperty(inputRef.current as HTMLTextAreaElement, '_raw', {
+          value: input, configurable: true, writable: true,
+        });
+      (inputRef.current as unknown as { _atts?: AttachmentPayload[] })?._atts !== undefined ||
+        Object.defineProperty(inputRef.current as HTMLTextAreaElement, '_atts', {
+          value: attachments, configurable: true, writable: true,
+        });
+      onSend();
+      setInput('');
+      setAttachments([]);
+    }
+  }, [input, attachments, onSend, inputRef]);
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendInternal();
+    }
+  }
+
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const fileItems: DataTransferItem[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file') fileItems.push(item);
+    }
+    if (fileItems.length === 0) return;
+    e.preventDefault();
+    const files = fileItems.map(item => item.getAsFile()).filter((f): f is File => f != null);
+    Promise.all(files.map(fileToAttachment))
+      .then(atts => addAttachments(atts))
+      .catch(() => {});
+  }
+
+  function handleAttachClick() {
+    const inputEl = document.createElement('input');
+    inputEl.type = 'file';
+    inputEl.multiple = true;
+    inputEl.style.display = 'none';
+    inputEl.onchange = () => {
+      const files = Array.from(inputEl.files ?? []);
+      Promise.all(files.map(fileToAttachment))
+        .then(atts => addAttachments(atts))
+        .catch(() => {})
+        .finally(() => inputEl.remove());
+    };
+    document.body.appendChild(inputEl);
+    inputEl.click();
+  }
+
+  // Sync local canSend based on local input state
+  const localCanSend = !busy && !restoring && (input.trim().length > 0 || attachments.length > 0);
+
+  return (
+    <div style={S.composer}>
+      {attachments.length > 0 && (
+        <div style={S.attachmentBar}>
+          {attachments.map((att, i) => (
+            <div key={i} style={S.attachmentChip}>
+              {att.mediaType.startsWith('image/') ? (
+                <img
+                  src={`data:${att.mediaType};base64,${att.data}`}
+                  alt={att.name}
+                  style={S.thumb}
+                />
+              ) : (
+                <span>📎</span>
+              )}
+              <span title={att.name}>
+                {att.name.length > 20 ? att.name.slice(0, 18) + '…' : att.name}
+              </span>
+              <button
+                type="button"
+                style={S.attachmentRemove}
+                onClick={() => removeAttachment(i)}
+                title="Remove"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <button
+        type="button"
+        style={S.attachBtn}
+        onClick={handleAttachClick}
+        disabled={busy || restoring || attachments.length >= MAX_ATTACHMENTS}
+        title="Attach file"
+      >
+        📎
+      </button>
+      <textarea
+        ref={inputRef}
+        style={S.textarea}
+        value={input}
+        onChange={e => setInput(e.target.value)}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        placeholder={restoring ? 'Loading…' : `Message ${agentId}… (paste image with Ctrl+V)`}
+        rows={1}
+        autoFocus
+        disabled={restoring}
+      />
+      <button
+        style={{ ...S.send, ...(localCanSend ? {} : S.sendDisabled) }}
+        onClick={handleSendInternal}
+        disabled={!localCanSend}
+      >
+        {busy ? '…' : 'Send'}
+      </button>
+    </div>
+  );
+}
+
 const S: Record<string, React.CSSProperties> = {
   root: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: '#f8fafc' },
   header: {
@@ -160,11 +367,9 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { state: chatState, dispatch } = useChatStore();
-  const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [sessionKey, setSessionKey] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -180,23 +385,10 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     }
   }, [agentId]);
 
-  const addAttachments = useCallback((newAtts: AttachmentPayload[]) => {
-    setAttachments(prev => {
-      const remaining = MAX_ATTACHMENTS - prev.length;
-      if (remaining <= 0) return prev;
-      return [...prev, ...newAtts.slice(0, remaining)];
-    });
-  }, []);
-
-  const removeAttachment = useCallback((index: number) => {
-    setAttachments(prev => prev.filter((_, i) => i !== index));
-  }, []);
-
   // On agent change: pick a session (URL > localStorage > backend default) and rehydrate.
   // Cached messages are shown immediately (no flash), then refreshed from backend.
   useEffect(() => {
     let cancelled = false;
-    setInput('');
     setRestoring(true);
 
     const urlKey = searchParams.get('session');
@@ -271,18 +463,20 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   }, [messages]);
 
   const canSend = useMemo(
-    () => !busy && !restoring && (input.trim().length > 0 || attachments.length > 0),
-    [busy, restoring, input, attachments],
+    () => !busy && !restoring,
+    [busy, restoring],
   );
 
   async function handleSend() {
     if (!canSend) return;
-    const text = input.trim();
-    setInput('');
+    // Read text/attachments that Composer stored on the ref before clearing
+    const el = inputRef.current as unknown as { _raw?: string; _atts?: AttachmentPayload[] } | null;
+    const text = (el?._raw ?? '').trim();
+    const sentAttachments = el?._atts?.length ? [...el._atts] : undefined;
     setBusy(true);
     const userMsg: Message = {
       id: nextId(), role: 'user', text, tools: [],
-      attachments: attachments.length > 0 ? [...attachments] : undefined,
+      attachments: sentAttachments,
     };
     const replyMsg: Message = { id: nextId(), role: 'assistant', text: '', tools: [], pending: true };
     dispatch({ type: 'APPEND_MESSAGES', cacheKey: ck, messages: [userMsg, replyMsg] });
@@ -294,8 +488,6 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     let accPending = true;
 
     try {
-      const sentAttachments = attachments.length > 0 ? attachments : undefined;
-      setAttachments([]); // clear immediately after capturing
       for await (const evt of stream(agentId, {
         message: text,
         sessionKey: sessionKey ?? undefined,
@@ -382,62 +574,6 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     }
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }
-
-  /**
-   * Intercepts paste events on the textarea. When the clipboard contains files
-   * (e.g. a screenshot), reads them as attachments. Plain text paste is unaffected.
-   */
-  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const fileItems: DataTransferItem[] = [];
-    for (const item of Array.from(items)) {
-      if (item.kind === 'file') fileItems.push(item);
-    }
-    if (fileItems.length === 0) return; // plain text paste — let default happen
-    e.preventDefault();
-    const files = fileItems.map(item => item.getAsFile()).filter((f): f is File => f != null);
-    Promise.all(files.map(fileToAttachment))
-      .then(atts => addAttachments(atts))
-      .catch(err => {
-        const msg: Message = {
-          id: nextId(), role: 'system',
-          text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
-          tools: [],
-        };
-        dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
-      });
-  }
-
-  function handleAttachClick() {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.multiple = true;
-    input.style.display = 'none';
-    input.onchange = () => {
-      const files = Array.from(input.files ?? []);
-      Promise.all(files.map(fileToAttachment))
-        .then(atts => addAttachments(atts))
-        .catch(err => {
-          const msg: Message = {
-            id: nextId(), role: 'system',
-            text: `⚠️ ${err instanceof Error ? err.message : 'Failed to read file'}`,
-            tools: [],
-          };
-          dispatch({ type: 'APPEND_MESSAGES', cacheKey: buildCacheKey(agentId, sessionKey), messages: [msg] });
-        })
-        .finally(() => input.remove());
-    };
-    document.body.appendChild(input);
-    input.click();
-  }
-
   function handleNewChat() {
     if (busy) return;
     if (messages.length > 0 && !confirm('Start a new chat? The current thread will be cleared (a /reset will be sent to the agent).')) {
@@ -505,113 +641,18 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
           </div>
         )}
         {messages.map(m => (
-          <div key={m.id} style={{
-            ...S.bubble,
-            ...(m.role === 'user' ? S.user : m.role === 'system' ? S.system : S.assistant),
-          }}>
-            {m.thinking && m.thinking.length > 0 && (
-              <div style={{ marginBottom: m.text || m.tools.length > 0 ? 10 : 0 }}>
-                {m.thinking.map(t => (
-                  <ThinkingBlock key={t.id} entry={t} />
-                ))}
-              </div>
-            )}
-            {m.tools.length > 0 && (
-              <div style={{ marginBottom: m.text ? 10 : 0 }}>
-                {m.tools.map(t => (
-                  <ToolCallBlock
-                    key={t.id}
-                    toolName={t.name}
-                    toolCallId={t.id}
-                    result={t.result}
-                  />
-                ))}
-              </div>
-            )}
-            {m.attachments && m.attachments.length > 0 && (
-              <div style={S.bubbleAttBar}>
-                {m.attachments.map((att, i) => (
-                  <span key={i} style={S.bubbleAttChip}>
-                    {att.mediaType.startsWith('image/') ? (
-                      <img
-                        src={`data:${att.mediaType};base64,${att.data}`}
-                        alt={att.name}
-                        style={{ ...S.thumb, width: 28, height: 28 }}
-                      />
-                    ) : (
-                      <span>📎</span>
-                    )}
-                    {att.name}
-                  </span>
-                ))}
-              </div>
-            )}
-            {m.text ? (
-              m.role === 'assistant'
-                ? <MarkdownBubble source={m.text} />
-                : m.text
-            ) : (m.pending ? <span style={{ color: '#94a3b8' }}>…</span> : null)}
-          </div>
+          <MessageBubble key={m.id} m={m} />
         ))}
       </div>
-      <div style={S.composer}>
-        {attachments.length > 0 && (
-          <div style={S.attachmentBar}>
-            {attachments.map((att, i) => (
-              <div key={i} style={S.attachmentChip}>
-                {att.mediaType.startsWith('image/') ? (
-                  <img
-                    src={`data:${att.mediaType};base64,${att.data}`}
-                    alt={att.name}
-                    style={S.thumb}
-                  />
-                ) : (
-                  <span>📎</span>
-                )}
-                <span title={att.name}>
-                  {att.name.length > 20 ? att.name.slice(0, 18) + '…' : att.name}
-                </span>
-                <button
-                  type="button"
-                  style={S.attachmentRemove}
-                  onClick={() => removeAttachment(i)}
-                  title="Remove"
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <button
-          type="button"
-          style={S.attachBtn}
-          onClick={handleAttachClick}
-          disabled={busy || restoring || attachments.length >= MAX_ATTACHMENTS}
-          title="Attach file"
-        >
-          📎
-        </button>
-        <textarea
-          ref={inputRef}
-          style={S.textarea}
-          value={input}
-          onChange={e => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={restoring ? 'Loading…' : `Message ${agentId}… (paste image with Ctrl+V)`}
-          rows={1}
-          autoFocus
-          disabled={restoring}
-        />
-        <button
-          style={{ ...S.send, ...(canSend ? {} : S.sendDisabled) }}
-          onClick={handleSend}
-          disabled={!canSend}
-        >
-          {busy ? '…' : 'Send'}
-        </button>
-      </div>
+      <Composer
+        agentId={agentId}
+        sessionKey={sessionKey}
+        busy={busy}
+        restoring={restoring}
+        canSend={!!canSend}
+        onSend={handleSend}
+        inputRef={inputRef}
+      />
     </div>
   );
 }

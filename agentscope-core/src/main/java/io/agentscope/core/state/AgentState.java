@@ -54,7 +54,8 @@ import java.util.UUID;
     "permission_context",
     "tool_context",
     "tasks_context",
-    "plan_mode_context"
+    "plan_mode_context",
+    "task_plan_context"
 })
 public final class AgentState implements State {
 
@@ -69,6 +70,7 @@ public final class AgentState implements State {
     private final ToolContextState toolContext;
     private final TaskContextState tasksContext;
     private final PlanModeContextState planModeContext;
+    private final TaskPlanContextState taskPlanContext;
 
     /**
      * Per-session interrupt signal. Runtime-only (never serialized): a stateless agent engine
@@ -100,6 +102,10 @@ public final class AgentState implements State {
                 builder.planModeContext == null
                         ? new PlanModeContextState()
                         : builder.planModeContext;
+        this.taskPlanContext =
+                builder.taskPlanContext == null
+                        ? new TaskPlanContextState()
+                        : builder.taskPlanContext;
     }
 
     @JsonCreator
@@ -114,7 +120,8 @@ public final class AgentState implements State {
             @JsonProperty("permission_context") PermissionContextState permissionContext,
             @JsonProperty("tool_context") ToolContextState toolContext,
             @JsonProperty("tasks_context") TaskContextState tasksContext,
-            @JsonProperty("plan_mode_context") PlanModeContextState planModeContext) {
+            @JsonProperty("plan_mode_context") PlanModeContextState planModeContext,
+            @JsonProperty("task_plan_context") TaskPlanContextState taskPlanContext) {
         Builder b = builder();
         if (sessionId != null) {
             b.sessionId(sessionId);
@@ -148,6 +155,9 @@ public final class AgentState implements State {
         }
         if (planModeContext != null) {
             b.planModeContext(planModeContext);
+        }
+        if (taskPlanContext != null) {
+            b.taskPlanContext(taskPlanContext);
         }
         return b.build();
     }
@@ -234,6 +244,11 @@ public final class AgentState implements State {
         return planModeContext;
     }
 
+    @JsonProperty("task_plan_context")
+    public TaskPlanContextState getTaskPlanContext() {
+        return taskPlanContext;
+    }
+
     /**
      * The per-session interrupt signal for this state, created on first access. Runtime-only and not
      * serialized.
@@ -292,7 +307,8 @@ public final class AgentState implements State {
                 && Objects.equals(permissionContext, other.permissionContext)
                 && Objects.equals(toolContext, other.toolContext)
                 && Objects.equals(tasksContext, other.tasksContext)
-                && Objects.equals(planModeContext, other.planModeContext);
+                && Objects.equals(planModeContext, other.planModeContext)
+                && Objects.equals(taskPlanContext, other.taskPlanContext);
     }
 
     @Override
@@ -308,7 +324,8 @@ public final class AgentState implements State {
                 permissionContext,
                 toolContext,
                 tasksContext,
-                planModeContext);
+                planModeContext,
+                taskPlanContext);
     }
 
     @Override
@@ -338,6 +355,7 @@ public final class AgentState implements State {
         private ToolContextState toolContext;
         private TaskContextState tasksContext;
         private PlanModeContextState planModeContext;
+        private TaskPlanContextState taskPlanContext;
 
         private Builder() {}
 
@@ -400,6 +418,11 @@ public final class AgentState implements State {
 
         public Builder planModeContext(PlanModeContextState planModeContext) {
             this.planModeContext = planModeContext;
+            return this;
+        }
+
+        public Builder taskPlanContext(TaskPlanContextState taskPlanContext) {
+            this.taskPlanContext = taskPlanContext;
             return this;
         }
 

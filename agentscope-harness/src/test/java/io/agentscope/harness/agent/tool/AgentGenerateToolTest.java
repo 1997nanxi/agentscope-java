@@ -93,6 +93,10 @@ class AgentGenerateToolTest {
 
         // Everything else is unused in these tests.
         @Override
+        public WriteResult writeOrOverwrite(RuntimeContext rc, String filePath, String content) {
+            return write(rc, filePath, content);
+        }
+        @Override
         public LsResult ls(RuntimeContext rc, String path) {
             throw new UnsupportedOperationException();
         }

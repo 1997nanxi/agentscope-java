@@ -62,7 +62,11 @@ import java.util.UUID;
             value = ExternalExecutionResultEvent.class,
             name = "EXTERNAL_EXECUTION_RESULT"),
     @JsonSubTypes.Type(value = RequestStopEvent.class, name = "REQUEST_STOP"),
-    @JsonSubTypes.Type(value = SubagentExposedEvent.class, name = "SUBAGENT_EXPOSED")
+    @JsonSubTypes.Type(value = SubagentExposedEvent.class, name = "SUBAGENT_EXPOSED"),
+    @JsonSubTypes.Type(value = PlanCreatedEvent.class, name = "PLAN_CREATED"),
+    @JsonSubTypes.Type(value = PlanStatusChangedEvent.class, name = "PLAN_STATUS_CHANGED"),
+    @JsonSubTypes.Type(value = PlanCompletedEvent.class, name = "PLAN_COMPLETED"),
+    @JsonSubTypes.Type(value = TodoChangedEvent.class, name = "TODO_CHANGED")
 })
 public abstract class AgentEvent {
 

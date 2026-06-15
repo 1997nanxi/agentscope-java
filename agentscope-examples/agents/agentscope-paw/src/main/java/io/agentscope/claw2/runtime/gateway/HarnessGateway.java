@@ -25,6 +25,7 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.runtime.session.SessionResetPolicy;
 import io.agentscope.claw2.runtime.session.SessionView;
 import io.agentscope.claw2.runtime.session.SpawnResult;
+import io.agentscope.claw2.web.plan.HitlEventBus;
 import io.agentscope.claw2.web.plan.PlanEventBus;
 import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.core.agent.RuntimeContext;
@@ -32,12 +33,15 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.PlanCompletedEvent;
 import io.agentscope.core.event.PlanCreatedEvent;
 import io.agentscope.core.event.PlanStatusChangedEvent;
+import io.agentscope.core.event.RequireUserConfirmEvent;
+import io.agentscope.core.event.RequestStopEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockEndEvent;
 import io.agentscope.core.event.ThinkingBlockStartEvent;
 import io.agentscope.core.event.TodoChangedEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.ChannelManager;
@@ -51,6 +55,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
@@ -85,6 +91,7 @@ public final class HarnessGateway implements Gateway {
     private final ChannelManager channelManager;
     private final ThinkingEventBus thinkingEventBus;
     private final PlanEventBus planEventBus;
+    private final HitlEventBus hitlEventBus;
 
     /** Primary agent, set via {@link #bindMainAgent}. Used as routing fallback. */
     private final AtomicReference<HarnessAgent> mainAgent = new AtomicReference<>();
@@ -127,44 +134,60 @@ public final class HarnessGateway implements Gateway {
             SessionAgentManager sessionAgentManager,
             ChannelManager channelManager,
             ThinkingEventBus thinkingEventBus,
-            PlanEventBus planEventBus) {
+            PlanEventBus planEventBus,
+            HitlEventBus hitlEventBus) {
         this.sessionAgentManager = Objects.requireNonNull(sessionAgentManager);
         this.channelManager = channelManager;
         this.thinkingEventBus = thinkingEventBus;
         this.planEventBus = planEventBus;
+        this.hitlEventBus = hitlEventBus;
     }
 
     /**
      * Creates a gateway wired to the given {@link SessionAgentManager}, {@link ChannelManager},
-     * {@link ThinkingEventBus}, and {@link PlanEventBus}.
+     * {@link ThinkingEventBus}, {@link PlanEventBus}, and {@link HitlEventBus}.
      */
     public static HarnessGateway create(
             SessionAgentManager sessionAgentManager,
             ChannelManager channelManager,
             ThinkingEventBus thinkingEventBus,
-            PlanEventBus planEventBus) {
+            PlanEventBus planEventBus,
+            HitlEventBus hitlEventBus) {
         Objects.requireNonNull(sessionAgentManager, "sessionAgentManager");
         HarnessGateway gateway =
                 new HarnessGateway(
-                        sessionAgentManager, channelManager, thinkingEventBus, planEventBus);
+                        sessionAgentManager,
+                        channelManager,
+                        thinkingEventBus,
+                        planEventBus,
+                        hitlEventBus);
         sessionAgentManager.setAnnounceDispatcher(gateway::tryDispatchAnnounce);
         sessionAgentManager.setSpawnInterceptor(gateway::onSpawn);
         gateway.restorePersistedMainSessions();
         return gateway;
     }
 
-    /** Backward-compatible: creates a gateway without a {@link PlanEventBus}. */
+    /** Backward-compatible: creates a gateway without a {@link HitlEventBus}. */
+    public static HarnessGateway create(
+            SessionAgentManager sessionAgentManager,
+            ChannelManager channelManager,
+            ThinkingEventBus thinkingEventBus,
+            PlanEventBus planEventBus) {
+        return create(sessionAgentManager, channelManager, thinkingEventBus, planEventBus, null);
+    }
+
+    /** Backward-compatible: creates a gateway without a {@link PlanEventBus} or {@link HitlEventBus}. */
     public static HarnessGateway create(
             SessionAgentManager sessionAgentManager,
             ChannelManager channelManager,
             ThinkingEventBus thinkingEventBus) {
-        return create(sessionAgentManager, channelManager, thinkingEventBus, null);
+        return create(sessionAgentManager, channelManager, thinkingEventBus, null, null);
     }
 
     /** Creates a gateway without a channel manager (no outbound delivery support). */
     public static HarnessGateway create(
             SessionAgentManager sessionAgentManager, ThinkingEventBus thinkingEventBus) {
-        return create(sessionAgentManager, null, thinkingEventBus, null);
+        return create(sessionAgentManager, null, thinkingEventBus, null, null);
     }
 
     /** The session agent manager used by this gateway. */
@@ -298,6 +321,7 @@ public final class HarnessGateway implements Gateway {
             return ha.streamEvents(messages, runtimeContext)
                     .doOnNext(event -> publishThinkingEvent(sessionKey, event))
                     .doOnNext(event -> publishPlanEvent(sessionKey, event))
+                    .doOnNext(event -> publishHitlEvent(sessionKey, event))
                     .then(Mono.defer(() -> {
                         AgentState state =
                                 ha.getDelegate().getAgentState(runtimeContext);
@@ -487,6 +511,38 @@ public final class HarnessGateway implements Gateway {
         } catch (Exception e) {
             log.debug(
                     "Failed to publish plan event for session {}: {}", sessionKey, e.getMessage());
+        }
+    }
+
+    /**
+     * Extracts HITL events ({@code RequireUserConfirmEvent}, {@code RequestStopEvent}) from the
+     * agent event stream and publishes them to the {@link HitlEventBus} for SSE forwarding.
+     */
+    private void publishHitlEvent(String sessionKey, AgentEvent event) {
+        if (hitlEventBus == null || event == null) {
+            return;
+        }
+        try {
+            if (event instanceof RequireUserConfirmEvent e) {
+                String toolNames =
+                        e.getToolCalls().stream()
+                                .map(ToolUseBlock::getName)
+                                .collect(Collectors.joining(", ", "[", "]"));
+                String toolCallsJson;
+                try {
+                    toolCallsJson = new ObjectMapper().writeValueAsString(e.getToolCalls());
+                } catch (Exception ex) {
+                    toolCallsJson = null;
+                }
+                hitlEventBus.publish(
+                        HitlEventBus.HitlEvent.requireConfirm(
+                                sessionKey, e.getReplyId(), toolNames, toolCallsJson));
+            } else if (event instanceof RequestStopEvent) {
+                hitlEventBus.publish(HitlEventBus.HitlEvent.requestStop(sessionKey));
+            }
+        } catch (Exception e) {
+            log.debug(
+                    "Failed to publish HITL event for session {}: {}", sessionKey, e.getMessage());
         }
     }
 

@@ -572,6 +572,7 @@ public final class ClawBootstrap {
         private final Map<String, Channel> channels = new LinkedHashMap<>();
         private io.agentscope.claw2.web.toolbus.ThinkingEventBus thinkingEventBus;
         private io.agentscope.claw2.web.plan.PlanEventBus planEventBus;
+        private io.agentscope.claw2.web.plan.HitlEventBus hitlEventBus;
 
         private Builder() {}
 
@@ -651,6 +652,15 @@ public final class ClawBootstrap {
          */
         public Builder planEventBus(io.agentscope.claw2.web.plan.PlanEventBus planEventBus) {
             this.planEventBus = planEventBus;
+            return this;
+        }
+
+        /**
+         * Sets the {@link io.agentscope.claw2.web.plan.HitlEventBus} for forwarding HITL events
+         * (RequireUserConfirm, RequestStop) through the SSE stream. Optional.
+         */
+        public Builder hitlEventBus(io.agentscope.claw2.web.plan.HitlEventBus hitlEventBus) {
+            this.hitlEventBus = hitlEventBus;
             return this;
         }
 
@@ -741,7 +751,8 @@ public final class ClawBootstrap {
 
             ChannelManager channelMgr = new ChannelManager();
             HarnessGateway gateway =
-                    HarnessGateway.create(sam, channelMgr, thinkingEventBus, planEventBus);
+                    HarnessGateway.create(
+                            sam, channelMgr, thinkingEventBus, planEventBus, hitlEventBus);
             TaskRepository taskRepo = new DefaultTaskRepository();
             SessionsTool sessionsTool = new SessionsTool(sam, taskRepo, null, 0);
             OutboundTool outboundTool = new OutboundTool(channelMgr);

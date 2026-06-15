@@ -206,7 +206,8 @@ public class BuilderConfig {
             Optional<Model> modelOpt,
             ToolEventBus toolEventBus,
             ThinkingEventBus thinkingEventBus,
-            io.agentscope.claw2.web.plan.PlanEventBus planEventBus)
+            io.agentscope.claw2.web.plan.PlanEventBus planEventBus,
+            io.agentscope.claw2.web.plan.HitlEventBus hitlEventBus)
             throws IOException {
         Path home = resolveClawHome();
         ensureAgentscopeConfig(home);
@@ -215,7 +216,8 @@ public class BuilderConfig {
                 ClawBootstrap.builder()
                         .cwd(home)
                         .thinkingEventBus(thinkingEventBus)
-                        .planEventBus(planEventBus);
+                        .planEventBus(planEventBus)
+                        .hitlEventBus(hitlEventBus);
 
         if (modelOpt.isPresent()) {
             builder.model(modelOpt.get());

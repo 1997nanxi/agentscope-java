@@ -25,6 +25,7 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.web.attachment.AttachmentParserRegistry;
 import io.agentscope.claw2.web.attachment.ParserResult;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
+import io.agentscope.claw2.web.plan.HitlEventBus;
 import io.agentscope.claw2.web.plan.PlanEventBus;
 import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
@@ -90,6 +91,7 @@ public class ChatController {
     private final ToolEventBus toolEventBus;
     private final ThinkingEventBus thinkingEventBus;
     private final PlanEventBus planEventBus;
+    private final HitlEventBus hitlEventBus;
     private final AttachmentParserRegistry parserRegistry;
     private final ChannelManager channelManager;
     private final ChannelRouter router = new ChannelRouter(null);
@@ -100,6 +102,7 @@ public class ChatController {
             ToolEventBus toolEventBus,
             ThinkingEventBus thinkingEventBus,
             PlanEventBus planEventBus,
+            HitlEventBus hitlEventBus,
             AttachmentParserRegistry parserRegistry) {
         this.gateway = bootstrap.gateway();
         this.sessionAgentManager = bootstrap.gateway().sessionAgentManager();
@@ -107,6 +110,7 @@ public class ChatController {
         this.toolEventBus = toolEventBus;
         this.thinkingEventBus = thinkingEventBus;
         this.planEventBus = planEventBus;
+        this.hitlEventBus = hitlEventBus;
         this.parserRegistry = parserRegistry;
         this.channelManager = bootstrap.channelManager();
     }
@@ -180,6 +184,14 @@ public class ChatController {
                                 .map(this::toPlanFrame)
                                 .onErrorResume(ex -> Flux.empty())
                         : Flux.empty();
+        Flux<ServerSentEvent<String>> hitlEvents =
+                existingSessionKey != null && hitlEventBus != null
+                        ? hitlEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toHitlFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
 
         Mono<Flux<ServerSentEvent<String>>> agentCall =
                 executeChat(agentId, req.message(), req.attachments())
@@ -222,6 +234,7 @@ public class ChatController {
                 toolEvents,
                 thinkingEvents,
                 planEvents,
+                hitlEvents,
                 Flux.from(agentCall.flatMapMany(f -> f)));
     }
 
@@ -323,6 +336,21 @@ public class ChatController {
         if (e.stepTitle() != null) data.put("stepTitle", e.stepTitle());
         if (e.newStatus() != null) data.put("newStatus", e.newStatus());
         if (e.summary() != null) data.put("summary", e.summary());
+        return sse(sseType, data);
+    }
+
+    private ServerSentEvent<String> toHitlFrame(HitlEventBus.HitlEvent e) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        String sseType =
+                switch (e.eventType()) {
+                    case "HITL_REQUIRE_CONFIRM" -> "hitl_require_confirm";
+                    case "HITL_REQUEST_STOP" -> "hitl_request_stop";
+                    default -> "hitl_event";
+                };
+        data.put("type", sseType);
+        if (e.replyId() != null) data.put("replyId", e.replyId());
+        if (e.toolNames() != null) data.put("toolNames", e.toolNames());
+        if (e.toolCallsJson() != null) data.put("toolCallsJson", e.toolCallsJson());
         return sse(sseType, data);
     }
 

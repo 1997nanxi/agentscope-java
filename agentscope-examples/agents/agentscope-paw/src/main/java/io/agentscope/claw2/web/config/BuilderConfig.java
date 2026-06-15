@@ -203,13 +203,19 @@ public class BuilderConfig {
 
     @Bean
     public ClawBootstrap builderBootstrap(
-            Optional<Model> modelOpt, ToolEventBus toolEventBus, ThinkingEventBus thinkingEventBus)
+            Optional<Model> modelOpt,
+            ToolEventBus toolEventBus,
+            ThinkingEventBus thinkingEventBus,
+            io.agentscope.claw2.web.plan.PlanEventBus planEventBus)
             throws IOException {
         Path home = resolveClawHome();
         ensureAgentscopeConfig(home);
 
         ClawBootstrap.Builder builder =
-                ClawBootstrap.builder().cwd(home).thinkingEventBus(thinkingEventBus);
+                ClawBootstrap.builder()
+                        .cwd(home)
+                        .thinkingEventBus(thinkingEventBus)
+                        .planEventBus(planEventBus);
 
         if (modelOpt.isPresent()) {
             builder.model(modelOpt.get());

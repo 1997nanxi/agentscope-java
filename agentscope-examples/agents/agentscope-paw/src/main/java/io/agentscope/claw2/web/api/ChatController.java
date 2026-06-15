@@ -25,6 +25,7 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.web.attachment.AttachmentParserRegistry;
 import io.agentscope.claw2.web.attachment.ParserResult;
 import io.agentscope.claw2.web.catalog.AgentCatalogService;
+import io.agentscope.claw2.web.plan.PlanEventBus;
 import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
 import io.agentscope.core.message.Base64Source;
@@ -88,6 +89,7 @@ public class ChatController {
     private final AgentCatalogService catalogService;
     private final ToolEventBus toolEventBus;
     private final ThinkingEventBus thinkingEventBus;
+    private final PlanEventBus planEventBus;
     private final AttachmentParserRegistry parserRegistry;
     private final ChannelManager channelManager;
     private final ChannelRouter router = new ChannelRouter(null);
@@ -97,12 +99,14 @@ public class ChatController {
             AgentCatalogService catalogService,
             ToolEventBus toolEventBus,
             ThinkingEventBus thinkingEventBus,
+            PlanEventBus planEventBus,
             AttachmentParserRegistry parserRegistry) {
         this.gateway = bootstrap.gateway();
         this.sessionAgentManager = bootstrap.gateway().sessionAgentManager();
         this.catalogService = catalogService;
         this.toolEventBus = toolEventBus;
         this.thinkingEventBus = thinkingEventBus;
+        this.planEventBus = planEventBus;
         this.parserRegistry = parserRegistry;
         this.channelManager = bootstrap.channelManager();
     }
@@ -168,6 +172,14 @@ public class ChatController {
                                 .map(this::toThinkingFrame)
                                 .onErrorResume(ex -> Flux.empty())
                         : Flux.empty();
+        Flux<ServerSentEvent<String>> planEvents =
+                existingSessionKey != null && planEventBus != null
+                        ? planEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toPlanFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
 
         Mono<Flux<ServerSentEvent<String>>> agentCall =
                 executeChat(agentId, req.message(), req.attachments())
@@ -207,7 +219,10 @@ public class ChatController {
                                 });
 
         return Flux.merge(
-                toolEvents, thinkingEvents, Flux.from(agentCall.flatMapMany(f -> f)));
+                toolEvents,
+                thinkingEvents,
+                planEvents,
+                Flux.from(agentCall.flatMapMany(f -> f)));
     }
 
     /** Returns the current session key for {@code agentId}, used by the UI on mount. */
@@ -287,6 +302,27 @@ public class ChatController {
         if (e.delta() != null) {
             data.put("delta", e.delta());
         }
+        return sse(sseType, data);
+    }
+
+    private ServerSentEvent<String> toPlanFrame(PlanEventBus.PlanEvent e) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        String sseType =
+                switch (e.eventType()) {
+                    case "PLAN_CREATED" -> "plan_created";
+                    case "PLAN_STATUS_CHANGED" -> "plan_status_changed";
+                    case "PLAN_COMPLETED" -> "plan_completed";
+                    case "TODO_CHANGED" -> "todo_changed";
+                    default -> "plan_event";
+                };
+        data.put("type", sseType);
+        if (e.planId() != null) data.put("planId", e.planId());
+        if (e.planTitle() != null) data.put("planTitle", e.planTitle());
+        if (e.planJson() != null) data.put("planJson", e.planJson());
+        if (e.stepId() != null) data.put("stepId", e.stepId());
+        if (e.stepTitle() != null) data.put("stepTitle", e.stepTitle());
+        if (e.newStatus() != null) data.put("newStatus", e.newStatus());
+        if (e.summary() != null) data.put("summary", e.summary());
         return sse(sseType, data);
     }
 

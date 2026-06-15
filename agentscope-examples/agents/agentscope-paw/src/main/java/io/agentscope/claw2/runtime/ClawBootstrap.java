@@ -571,6 +571,7 @@ public final class ClawBootstrap {
                 new java.util.ArrayList<>();
         private final Map<String, Channel> channels = new LinkedHashMap<>();
         private io.agentscope.claw2.web.toolbus.ThinkingEventBus thinkingEventBus;
+        private io.agentscope.claw2.web.plan.PlanEventBus planEventBus;
 
         private Builder() {}
 
@@ -641,6 +642,15 @@ public final class ClawBootstrap {
         public Builder thinkingEventBus(
                 io.agentscope.claw2.web.toolbus.ThinkingEventBus thinkingEventBus) {
             this.thinkingEventBus = thinkingEventBus;
+            return this;
+        }
+
+        /**
+         * Sets the {@link io.agentscope.claw2.web.plan.PlanEventBus} for forwarding plan events
+         * through the SSE stream. Optional — if not set, plan events will not be published.
+         */
+        public Builder planEventBus(io.agentscope.claw2.web.plan.PlanEventBus planEventBus) {
+            this.planEventBus = planEventBus;
             return this;
         }
 
@@ -730,7 +740,8 @@ public final class ClawBootstrap {
                     new SessionAgentManager(dam, amCfg, new SubagentRunRegistry(), sessionStore);
 
             ChannelManager channelMgr = new ChannelManager();
-            HarnessGateway gateway = HarnessGateway.create(sam, channelMgr, thinkingEventBus);
+            HarnessGateway gateway =
+                    HarnessGateway.create(sam, channelMgr, thinkingEventBus, planEventBus);
             TaskRepository taskRepo = new DefaultTaskRepository();
             SessionsTool sessionsTool = new SessionsTool(sam, taskRepo, null, 0);
             OutboundTool outboundTool = new OutboundTool(channelMgr);

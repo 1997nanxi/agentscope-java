@@ -25,12 +25,17 @@ import io.agentscope.claw2.runtime.session.SessionKind;
 import io.agentscope.claw2.runtime.session.SessionResetPolicy;
 import io.agentscope.claw2.runtime.session.SessionView;
 import io.agentscope.claw2.runtime.session.SpawnResult;
+import io.agentscope.claw2.web.plan.PlanEventBus;
 import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.event.PlanCompletedEvent;
+import io.agentscope.core.event.PlanCreatedEvent;
+import io.agentscope.core.event.PlanStatusChangedEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockEndEvent;
 import io.agentscope.core.event.ThinkingBlockStartEvent;
+import io.agentscope.core.event.TodoChangedEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.state.AgentState;
@@ -79,6 +84,7 @@ public final class HarnessGateway implements Gateway {
     private final SessionAgentManager sessionAgentManager;
     private final ChannelManager channelManager;
     private final ThinkingEventBus thinkingEventBus;
+    private final PlanEventBus planEventBus;
 
     /** Primary agent, set via {@link #bindMainAgent}. Used as routing fallback. */
     private final AtomicReference<HarnessAgent> mainAgent = new AtomicReference<>();
@@ -120,41 +126,45 @@ public final class HarnessGateway implements Gateway {
     private HarnessGateway(
             SessionAgentManager sessionAgentManager,
             ChannelManager channelManager,
-            ThinkingEventBus thinkingEventBus) {
+            ThinkingEventBus thinkingEventBus,
+            PlanEventBus planEventBus) {
         this.sessionAgentManager = Objects.requireNonNull(sessionAgentManager);
         this.channelManager = channelManager;
         this.thinkingEventBus = thinkingEventBus;
+        this.planEventBus = planEventBus;
     }
 
     /**
      * Creates a gateway wired to the given {@link SessionAgentManager}, {@link ChannelManager},
-     * and {@link ThinkingEventBus}. Sets up the announce dispatcher and spawn interceptor on the
-     * session manager, and restores persisted MAIN session routing maps from the session store
-     * (if available).
-     *
-     * @param sessionAgentManager session and agent lifecycle manager
-     * @param channelManager channel registry for outbound delivery; may be null if outbound
-     *     delivery is not needed
-     * @param thinkingEventBus event bus for forwarding thinking-block events to the SSE stream;
-     *     may be null if thinking chain display is not needed
+     * {@link ThinkingEventBus}, and {@link PlanEventBus}.
      */
     public static HarnessGateway create(
             SessionAgentManager sessionAgentManager,
             ChannelManager channelManager,
-            ThinkingEventBus thinkingEventBus) {
+            ThinkingEventBus thinkingEventBus,
+            PlanEventBus planEventBus) {
         Objects.requireNonNull(sessionAgentManager, "sessionAgentManager");
         HarnessGateway gateway =
-                new HarnessGateway(sessionAgentManager, channelManager, thinkingEventBus);
+                new HarnessGateway(
+                        sessionAgentManager, channelManager, thinkingEventBus, planEventBus);
         sessionAgentManager.setAnnounceDispatcher(gateway::tryDispatchAnnounce);
         sessionAgentManager.setSpawnInterceptor(gateway::onSpawn);
         gateway.restorePersistedMainSessions();
         return gateway;
     }
 
+    /** Backward-compatible: creates a gateway without a {@link PlanEventBus}. */
+    public static HarnessGateway create(
+            SessionAgentManager sessionAgentManager,
+            ChannelManager channelManager,
+            ThinkingEventBus thinkingEventBus) {
+        return create(sessionAgentManager, channelManager, thinkingEventBus, null);
+    }
+
     /** Creates a gateway without a channel manager (no outbound delivery support). */
     public static HarnessGateway create(
             SessionAgentManager sessionAgentManager, ThinkingEventBus thinkingEventBus) {
-        return create(sessionAgentManager, null, thinkingEventBus);
+        return create(sessionAgentManager, null, thinkingEventBus, null);
     }
 
     /** The session agent manager used by this gateway. */
@@ -287,6 +297,7 @@ public final class HarnessGateway implements Gateway {
         return withGatedTurn(gateKey, () -> {
             return ha.streamEvents(messages, runtimeContext)
                     .doOnNext(event -> publishThinkingEvent(sessionKey, event))
+                    .doOnNext(event -> publishPlanEvent(sessionKey, event))
                     .then(Mono.defer(() -> {
                         AgentState state =
                                 ha.getDelegate().getAgentState(runtimeContext);
@@ -442,6 +453,40 @@ public final class HarnessGateway implements Gateway {
             }
         } catch (Exception e) {
             log.debug("Failed to publish thinking event for session {}: {}", sessionKey, e.getMessage());
+        }
+    }
+
+    /**
+     * Extracts plan-related events from the agent event stream and publishes them to the {@link
+     * PlanEventBus} for SSE forwarding. Silently ignores non-plan events and errors.
+     */
+    private void publishPlanEvent(String sessionKey, AgentEvent event) {
+        if (planEventBus == null || event == null) {
+            return;
+        }
+        try {
+            if (event instanceof PlanCreatedEvent e) {
+                planEventBus.publish(
+                        PlanEventBus.PlanEvent.planCreated(
+                                sessionKey, e.getPlanId(), e.getPlanTitle(), e.getPlanJson()));
+            } else if (event instanceof PlanStatusChangedEvent e) {
+                planEventBus.publish(
+                        PlanEventBus.PlanEvent.planStatusChanged(
+                                sessionKey,
+                                e.getPlanId(),
+                                e.getStepId(),
+                                e.getStepTitle(),
+                                e.getNewStatus()));
+            } else if (event instanceof PlanCompletedEvent e) {
+                planEventBus.publish(
+                        PlanEventBus.PlanEvent.planCompleted(
+                                sessionKey, e.getPlanId(), e.getSummary()));
+            } else if (event instanceof TodoChangedEvent) {
+                planEventBus.publish(PlanEventBus.PlanEvent.todoUpdated(sessionKey));
+            }
+        } catch (Exception e) {
+            log.debug(
+                    "Failed to publish plan event for session {}: {}", sessionKey, e.getMessage());
         }
     }
 

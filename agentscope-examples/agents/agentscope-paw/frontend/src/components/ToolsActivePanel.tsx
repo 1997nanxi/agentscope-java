@@ -89,7 +89,9 @@ export default function ToolsActivePanel({ agentId, refreshKey, onChange, onRequ
   const grouped = useMemo(() => {
     const out = new Map<string, ActiveTool[]>();
     for (const t of data?.tools ?? []) {
-      const key = t.source || 'unknown';
+      // Group built-in tools by their category (filesystem, memory, shell, etc.);
+      // MCP tools fall back to source-based grouping.
+      const key = t.group || t.source || 'other';
       if (!out.has(key)) out.set(key, []);
       out.get(key)!.push(t);
     }
@@ -145,12 +147,14 @@ export default function ToolsActivePanel({ agentId, refreshKey, onChange, onRequ
         {!err && !loading && (data?.tools ?? []).length === 0 && (
           <div style={S.empty}>No tools available. Click <b>Add / configure</b> to enable some.</div>
         )}
-        {Array.from(grouped.entries()).map(([source, tools]) => (
-          <div key={source}>
-            <div style={S.groupHeader}>{source === 'built-in' ? 'Built-in' : `MCP — ${source}`}</div>
+        {Array.from(grouped.entries()).map(([groupKey, tools]) => (
+          <div key={groupKey}>
+            <div style={S.groupHeader}>{groupKey}</div>
             {tools.map(t => (
-              <div key={`${source}:${t.name}`} style={S.card}>
-                <span style={t.source === 'built-in' ? S.badge : S.mcpBadge}>{t.source}</span>
+              <div key={`${groupKey}:${t.name}`} style={S.card}>
+                <span style={t.source === 'built-in' ? S.badge : S.mcpBadge}>
+                  {t.group || t.source}
+                </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={S.cardName}>{t.name}</div>
                   {t.description && <div style={S.cardDesc}>{t.description}</div>}

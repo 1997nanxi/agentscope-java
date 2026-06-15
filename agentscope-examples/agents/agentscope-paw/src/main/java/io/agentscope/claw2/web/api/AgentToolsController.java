@@ -56,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Tools management endpoints for an agent. Surfaces three layers:
@@ -84,6 +85,7 @@ public class AgentToolsController {
      */
     private static final List<BuiltinToolInfo> BUILTIN_TOOLS =
             List.of(
+                    // filesystem
                     new BuiltinToolInfo(
                             "read_file", "Read a file from the workspace.", "filesystem"),
                     new BuiltinToolInfo(
@@ -98,6 +100,7 @@ public class AgentToolsController {
                             "grep_files", "Search file contents with a regex.", "filesystem"),
                     new BuiltinToolInfo(
                             "glob_files", "Find files matching a glob pattern.", "filesystem"),
+                    // memory
                     new BuiltinToolInfo(
                             "memory_search",
                             "Semantic search across the agent's long-term memory.",
@@ -109,15 +112,59 @@ public class AgentToolsController {
                             "Search prior session transcripts for context.",
                             "memory"),
                     new BuiltinToolInfo(
+                            "session_list", "List prior session identifiers.", "memory"),
+                    new BuiltinToolInfo(
+                            "session_history",
+                            "Retrieve the transcript of a prior session.",
+                            "memory"),
+                    // shell
+                    new BuiltinToolInfo(
                             "execute",
                             "Execute a shell command (sandbox / local-shell modes only).",
-                            "shell"));
+                            "shell"),
+                    // web
+                    new BuiltinToolInfo(
+                            "fetch_url",
+                            "Fetch a public URL: returns clean plain text from web pages,"
+                                    + " detects binary documents (PDF/Word/PPT/Excel) and"
+                                    + " directs to curl for download.",
+                            "web"),
+                    // skill
+                    new BuiltinToolInfo(
+                            "load_skill_through_path",
+                            "Load a skill from a filesystem or classpath path.",
+                            "skill"),
+                    new BuiltinToolInfo(
+                            "propose_skill",
+                            "Propose a new skill for the agent to learn.",
+                            "skill"),
+                    new BuiltinToolInfo(
+                            "skill_manage", "Manage installed skills (list, remove, inspect).", "skill"),
+                    // agent
+                    new BuiltinToolInfo(
+                            "agent_spawn", "Spawn a child agent with a given role.", "agent"),
+                    new BuiltinToolInfo(
+                            "agent_send", "Send a message to a running child agent.", "agent"),
+                    new BuiltinToolInfo(
+                            "agent_list", "List currently running child agents.", "agent"),
+                    // plan
+                    new BuiltinToolInfo(
+                            "plan_enter", "Enter plan mode to design an implementation.", "plan"),
+                    new BuiltinToolInfo(
+                            "plan_write", "Write a section of the plan document.", "plan"),
+                    new BuiltinToolInfo(
+                            "plan_exit", "Exit plan mode and return to execution.", "plan"));
 
     private static final Set<String> BUILTIN_NAMES;
+    private static final Map<String, String> BUILTIN_GROUP_MAP;
 
     static {
         BUILTIN_NAMES = new java.util.HashSet<>();
-        for (BuiltinToolInfo b : BUILTIN_TOOLS) BUILTIN_NAMES.add(b.id());
+        BUILTIN_GROUP_MAP = new java.util.HashMap<>();
+        for (BuiltinToolInfo b : BUILTIN_TOOLS) {
+            BUILTIN_NAMES.add(b.id());
+            BUILTIN_GROUP_MAP.put(b.id(), b.group());
+        }
     }
 
     private static final ObjectMapper MAPPER =
@@ -143,10 +190,11 @@ public class AgentToolsController {
     @GetMapping("/active")
     public Mono<ActiveToolsResponse> active(@PathVariable("agentId") String agentId) {
         return Mono.fromCallable(
-                () -> {
-                    Path ws = resolveWorkspace(agentId);
-                    return introspect(ws);
-                });
+                        () -> {
+                            Path ws = resolveWorkspace(agentId);
+                            return introspect(ws);
+                        })
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ActiveToolsResponse introspect(Path workspace) {
@@ -175,7 +223,8 @@ public class AgentToolsController {
             List<ActiveTool> tools = new ArrayList<>();
             for (ToolSchema s : schemas) {
                 String source = BUILTIN_NAMES.contains(s.getName()) ? "built-in" : "mcp";
-                tools.add(new ActiveTool(s.getName(), s.getDescription(), source));
+                String group = BUILTIN_GROUP_MAP.get(s.getName());
+                tools.add(new ActiveTool(s.getName(), s.getDescription(), source, group));
             }
             return new ActiveToolsResponse(tools, warnings);
         } finally {
@@ -199,7 +248,7 @@ public class AgentToolsController {
         for (BuiltinToolInfo b : BUILTIN_TOOLS) {
             if (deny.contains(b.id())) continue;
             if (allow != null && !allow.contains(b.id())) continue;
-            tools.add(new ActiveTool(b.id(), b.description(), "built-in"));
+            tools.add(new ActiveTool(b.id(), b.description(), "built-in", b.group()));
         }
         if (cfg != null && cfg.getMcpServers() != null) {
             for (Map.Entry<String, McpServerConfig> e : cfg.getMcpServers().entrySet()) {
@@ -207,7 +256,8 @@ public class AgentToolsController {
                         new ActiveTool(
                                 e.getKey(),
                                 "MCP server (" + e.getValue().getTransport() + ")",
-                                "mcp"));
+                                "mcp",
+                                null));
             }
         }
         return new ActiveToolsResponse(tools, warnings);
@@ -219,36 +269,38 @@ public class AgentToolsController {
 
     @GetMapping("/config")
     public Mono<ToolsConfig> getConfig(@PathVariable("agentId") String agentId) {
-        return Mono.fromCallable(() -> readConfigOrEmpty(resolveWorkspace(agentId)));
+        return Mono.fromCallable(() -> readConfigOrEmpty(resolveWorkspace(agentId)))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PutMapping("/config")
     public Mono<ToolsConfig> putConfig(
             @PathVariable("agentId") String agentId, @RequestBody ToolsConfig body) {
         return Mono.fromCallable(
-                () -> {
-                    if (body == null) {
-                        throw new ResponseStatusException(
-                                HttpStatus.BAD_REQUEST, "Request body is required");
-                    }
-                    validate(body);
-                    return withWorkspaceContext(
-                            agentId,
-                            ctx -> {
-                                String json;
-                                try {
-                                    json = MAPPER.writeValueAsString(body);
-                                } catch (IOException e) {
-                                    throw new ResponseStatusException(
-                                            HttpStatus.INTERNAL_SERVER_ERROR,
-                                            "Failed to serialize tools.json: " + e.getMessage());
-                                }
-                                ctx.manager()
-                                        .writeUtf8WorkspaceRelative(
-                                                RuntimeContext.empty(), "tools.json", json + "\n");
-                                return body;
-                            });
-                });
+                        () -> {
+                            if (body == null) {
+                                throw new ResponseStatusException(
+                                        HttpStatus.BAD_REQUEST, "Request body is required");
+                            }
+                            validate(body);
+                            return withWorkspaceContext(
+                                    agentId,
+                                    ctx -> {
+                                        String json;
+                                        try {
+                                            json = MAPPER.writeValueAsString(body);
+                                        } catch (IOException e) {
+                                            throw new ResponseStatusException(
+                                                    HttpStatus.INTERNAL_SERVER_ERROR,
+                                                    "Failed to serialize tools.json: " + e.getMessage());
+                                        }
+                                        ctx.manager()
+                                                .writeUtf8WorkspaceRelative(
+                                                        RuntimeContext.empty(), "tools.json", json + "\n");
+                                        return body;
+                                    });
+                        })
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ToolsConfig readConfigOrEmpty(Path workspace) {
@@ -430,7 +482,7 @@ public class AgentToolsController {
     // -----------------------------------------------------------------
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record ActiveTool(String name, String description, String source) {}
+    public record ActiveTool(String name, String description, String source, String group) {}
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public record ActiveToolsResponse(List<ActiveTool> tools, List<String> warnings) {}

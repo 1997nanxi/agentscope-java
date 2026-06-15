@@ -40,5 +40,12 @@
     "url": "https://mcp.api-inference.12306.cn/mcp",
     "requiredEnv": [],
     "docsUrl": "https://github.com/Joooook/12306-mcp"
+  },
+  {
+    "id": "baidu",
+    "name": "百度地图",
+    "description": "百度地图",
+    "transport": "http",
+    "url": "https://mcp.map.baidu.com/mcp?ak=ZFNwUyKA93pRsgevlRPQtGzW"
   }
 ]

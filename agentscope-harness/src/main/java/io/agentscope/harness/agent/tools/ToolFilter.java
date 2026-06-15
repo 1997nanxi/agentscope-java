@@ -49,6 +49,15 @@ public final class ToolFilter {
      * Removes tools from {@code toolkit} that are excluded by {@code cfg}'s allow/deny lists. A
      * {@code null} {@code cfg} or one with no allow/deny entries is a no-op.
      */
+    /**
+     * Removes tools from {@code toolkit} that are excluded by {@code cfg}'s allow/deny lists. A
+     * {@code null} {@code cfg} or one with no allow/deny entries is a no-op.
+     *
+     * <p>MCP tools (identified via {@link Toolkit#getMcpToolNames()}) are exempt from the {@code
+     * allow} list — their presence in the toolkit is governed by the {@code mcpServers} section of
+     * tools.json and per-server {@code enableTools}. They are still subject to the {@code deny}
+     * list.
+     */
     public static void apply(Toolkit toolkit, ToolsConfig cfg) {
         if (toolkit == null || cfg == null) {
             return;
@@ -65,6 +74,9 @@ public final class ToolFilter {
         Set<String> allowSetView = allowSet ? new HashSet<>(allow) : null;
         Set<String> denySetView = denySet ? new HashSet<>(deny) : null;
 
+        // MCP tools are exempt from allow-list filtering (but still subject to deny).
+        Set<String> mcpToolNames = toolkit.getMcpToolNames();
+
         if (allowSetView != null) {
             warnUnknown(allowSetView, registered, "allow");
         }
@@ -74,7 +86,10 @@ public final class ToolFilter {
 
         Set<String> toRemove = new LinkedHashSet<>();
         for (String name : registered) {
-            boolean keep = allowSetView == null || allowSetView.contains(name);
+            boolean isMcp = mcpToolNames.contains(name);
+            // MCP tools bypass the allow-list check; built-in tools must be in the allow list.
+            boolean keep = isMcp || allowSetView == null || allowSetView.contains(name);
+            // deny ALWAYS wins, even for MCP tools.
             if (denySetView != null && denySetView.contains(name)) {
                 keep = false;
             }

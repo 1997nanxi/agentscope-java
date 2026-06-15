@@ -261,6 +261,26 @@ public class Toolkit {
         return toolRegistry.getToolNames();
     }
 
+    /**
+     * Gets the names of all tools registered from MCP servers.
+     *
+     * <p>A tool is considered an MCP tool if it was registered via an {@code McpClientWrapper}
+     * (i.e., its {@link RegisteredToolFunction#getMcpClientName()} is non-null). This is useful
+     * for filtering logic that needs to distinguish MCP-sourced tools from built-in tools.
+     *
+     * @return A set of MCP tool names (never null, may be empty)
+     */
+    public Set<String> getMcpToolNames() {
+        Set<String> mcpNames = new java.util.HashSet<>();
+        for (java.util.Map.Entry<String, RegisteredToolFunction> e :
+                toolRegistry.getAllRegisteredTools().entrySet()) {
+            if (e.getValue().getMcpClientName() != null) {
+                mcpNames.add(e.getKey());
+            }
+        }
+        return mcpNames;
+    }
+
     // ==================== External Tool Support ====================
 
     /**

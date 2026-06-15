@@ -82,6 +82,13 @@ function Composer({
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
 
+  // 挂载后聚焦输入框（避免 autoFocus 在 Strict Mode 下双次 focus 破坏键盘输入）
+  useEffect(() => {
+    if (!restoring) {
+      inputRef.current?.focus();
+    }
+  }, [restoring]);
+
   const addAttachments = useCallback((newAtts: AttachmentPayload[]) => {
     setAttachments(prev => {
       const remaining = MAX_ATTACHMENTS - prev.length;
@@ -192,7 +199,7 @@ function Composer({
         📎
       </button>
       <textarea
-        ref={inputRef}
+        ref={inputRef as React.Ref<HTMLTextAreaElement>}
         style={S.textarea}
         value={input}
         onChange={e => setInput(e.target.value)}
@@ -200,7 +207,6 @@ function Composer({
         onPaste={handlePaste}
         placeholder={restoring ? 'Loading…' : `Message ${agentId}… (paste image with Ctrl+V)`}
         rows={1}
-        autoFocus
         disabled={restoring}
       />
       <button

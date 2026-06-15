@@ -15,11 +15,19 @@
  */
 package io.agentscope.harness.agent.tool;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEventEmitter;
+import io.agentscope.core.event.PlanCreatedEvent;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionDecision;
+import io.agentscope.core.plan.PlanParser;
+import io.agentscope.core.plan.PlanStatus;
+import io.agentscope.core.plan.PlanStep;
+import io.agentscope.core.plan.TaskPlan;
 import io.agentscope.core.state.AgentState;
+import io.agentscope.core.state.TaskPlanContextState;
 import io.agentscope.core.tool.ToolBase;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.harness.agent.workspace.plan.PlanModeManager;
@@ -181,6 +189,9 @@ public final class PlanModeTools {
          * Always ASK: leaving plan mode is a deliberate hand-off that the user confirms. The
          * lightweight permission path honours an explicit ASK self-check even when no permission
          * rules are configured, so this works out of the box.
+         *
+         * <p>Plan parsing and PlanCreatedEvent emission are deferred to {@link #callAsync} where
+         * full {@link AgentState} is available via {@link ToolCallParam}.
          */
         @Override
         public Mono<PermissionDecision> checkPermissions(
@@ -191,21 +202,81 @@ public final class PlanModeTools {
                                     + " continue in BUILD mode, or reject to keep planning."));
         }
 
-        /** Runs only after the user approves the ASK above. */
+        /**
+         * Runs only after the user approves the ASK above. Parses the plan from the workspace file,
+         * stores it in {@link TaskPlanContextState}, emits a {@link PlanCreatedEvent}, transitions
+         * to {@link PlanStatus#APPROVED}, and exits plan mode.
+         */
         @Override
         public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
-            AgentState state = stateOf(param);
-            if (state == null) {
-                return Mono.just(result(param, "Error: agent state unavailable."));
-            }
-            manager.exit(state);
-            return Mono.just(
-                    result(
-                            param,
-                            "Plan approved. You are now in BUILD mode and may modify files and run"
-                                + " commands. Start executing the plan now. Seed your task list"
-                                + " with todo_write (one item per plan step), keep exactly one task"
-                                + " in_progress, and update it as you go."));
+            return Mono.deferContextual(
+                    ctxView -> {
+                        AgentState state = stateOf(param);
+                        if (state == null) {
+                            return Mono.just(result(param, "Error: agent state unavailable."));
+                        }
+
+                        // Parse plan from file
+                        RuntimeContext rc = param.getRuntimeContext();
+                        String planContent = manager.readPlanContent(rc, state);
+                        TaskPlan taskPlan = PlanParser.parsePlan(planContent);
+                        taskPlan.setStatus(PlanStatus.PENDING_APPROVAL);
+
+                        // Store in TaskPlanContextState
+                        TaskPlanContextState planState = state.getTaskPlanContext();
+                        if (planState == null) {
+                            return Mono.just(
+                                    result(param, "Error: no plan context in agent state."));
+                        }
+                        planState.addPlan(taskPlan);
+
+                        // Emit PlanCreatedEvent so frontend renders PlanCard
+                        AgentEventEmitter.fromContext(ctxView)
+                                .ifPresent(
+                                        emitter -> {
+                                            try {
+                                                String planJson =
+                                                        new ObjectMapper()
+                                                                .writeValueAsString(taskPlan);
+                                                emitter.emit(
+                                                        new PlanCreatedEvent(
+                                                                taskPlan.getId(),
+                                                                taskPlan.getTitle(),
+                                                                planJson));
+                                            } catch (Exception e) {
+                                                // Non-critical: frontend can still fetch via REST
+                                            }
+                                        });
+
+                        // Transition to APPROVED (user already confirmed via HITL)
+                        taskPlan.setStatus(PlanStatus.APPROVED);
+
+                        // Exit plan mode
+                        manager.exit(state);
+
+                        // Build result message with plan summary
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("Plan approved. You are now in BUILD mode.\n");
+                        sb.append("Active plan: ")
+                                .append(taskPlan.getTitle())
+                                .append(" (")
+                                .append(taskPlan.getSteps().size())
+                                .append(" steps)\n");
+                        sb.append(
+                                "Execute each step and call update_plan_step after completing"
+                                        + " each one.\n");
+                        for (PlanStep step : taskPlan.getSteps()) {
+                            sb.append("  Step ")
+                                    .append(step.getOrder())
+                                    .append(": ")
+                                    .append(step.getTitle())
+                                    .append(" [")
+                                    .append(step.getConfirmPolicy())
+                                    .append("]\n");
+                        }
+
+                        return Mono.just(result(param, sb.toString()));
+                    });
         }
     }
 }

@@ -92,6 +92,17 @@ public final class PlanModeManager {
     }
 
     /**
+     * Reads the plan file content from the workspace filesystem.
+     *
+     * @return the plan markdown content, or empty string if not found
+     */
+    public String readPlanContent(RuntimeContext rc, AgentState state) {
+        String path = planFilePath(state);
+        RuntimeContext effective = rc != null ? rc : RuntimeContext.empty();
+        return workspaceManager.readManagedWorkspaceFileUtf8(effective, path);
+    }
+
+    /**
      * Writes (creates or overwrites) the plan markdown file through the workspace filesystem and
      * records its path in state.
      *

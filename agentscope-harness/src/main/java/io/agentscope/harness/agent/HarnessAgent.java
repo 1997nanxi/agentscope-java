@@ -1869,6 +1869,11 @@ public class HarnessAgent implements Agent, AutoCloseable {
                                     AgentTool t = roToolkit.getTool(toolName);
                                     return t instanceof ToolBase tb && tb.isReadOnly();
                                 }));
+
+                // ---- Task plan middleware (structured plan execution) ----
+                inner.middleware(new io.agentscope.harness.agent.middleware.TaskPlanMiddleware());
+                agentToolkit.registerTool(
+                        new io.agentscope.harness.agent.tool.PlanStepTool());
             }
 
             // ---- workspace/tools.json: MCP servers + allow/deny filter ----

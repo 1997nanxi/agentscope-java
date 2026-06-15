@@ -169,6 +169,9 @@ public class TodoTools {
         live.clear();
         live.addAll(rebuilt);
 
+        // Signal to middleware that the todo list changed this turn
+        ctx.markTodoDirty();
+
         return render(rebuilt);
     }
 

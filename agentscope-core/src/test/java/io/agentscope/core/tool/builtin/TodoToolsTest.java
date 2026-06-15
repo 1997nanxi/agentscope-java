@@ -113,4 +113,24 @@ class TodoToolsTest {
         assertFalse(out.isBlank());
         assertTrue(out.toLowerCase().contains("error"));
     }
+
+    @Test
+    void todoWriteSetsDirtyFlag() {
+        AgentState state = AgentState.builder().build();
+        assertFalse(state.getTasksContext().isTodoDirty());
+
+        tool.todoWrite(List.of(new TodoItem("A", "pending", null)), state);
+        assertTrue(state.getTasksContext().isTodoDirty());
+    }
+
+    @Test
+    void dirtyFlagNotSetOnRejectedInput() {
+        AgentState state = AgentState.builder().build();
+        tool.todoWrite(
+                List.of(
+                        new TodoItem("A", "in_progress", null),
+                        new TodoItem("B", "in_progress", null)),
+                state);
+        assertFalse(state.getTasksContext().isTodoDirty());
+    }
 }

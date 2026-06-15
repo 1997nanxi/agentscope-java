@@ -16,6 +16,7 @@
 package io.agentscope.core.state;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -78,5 +79,37 @@ class TaskContextStateTest {
         assertTrue(json.contains("\"tasks\""), () -> json);
         TaskContextState decoded = mapper.readValue(json, TaskContextState.class);
         assertEquals(ctx, decoded);
+    }
+
+    @Test
+    void dirtyFlagInitiallyFalse() {
+        TaskContextState ctx = new TaskContextState();
+        assertFalse(ctx.isTodoDirty());
+    }
+
+    @Test
+    void markDirtySetsFlag() {
+        TaskContextState ctx = new TaskContextState();
+        ctx.markTodoDirty();
+        assertTrue(ctx.isTodoDirty());
+    }
+
+    @Test
+    void clearDirtyResetsFlag() {
+        TaskContextState ctx = new TaskContextState();
+        ctx.markTodoDirty();
+        assertTrue(ctx.isTodoDirty());
+        ctx.clearTodoDirty();
+        assertFalse(ctx.isTodoDirty());
+    }
+
+    @Test
+    void dirtyFlagNotSerialized() throws Exception {
+        TaskContextState ctx = new TaskContextState(List.of(task("a")));
+        ctx.markTodoDirty();
+        assertTrue(ctx.isTodoDirty());
+        String json = mapper.writeValueAsString(ctx);
+        assertFalse(json.contains("todoDirty"), () -> "JSON should not contain todoDirty: " + json);
+        assertFalse(json.contains("todo_dirty"), () -> "JSON should not contain todo_dirty: " + json);
     }
 }

@@ -16,6 +16,7 @@
 package io.agentscope.core.state;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,10 +27,22 @@ import java.util.Objects;
  *
  * <p>The inner list is mutable so meta-tools can append/replace tasks without rebuilding the whole
  * context. {@link #getTasks()} returns a defensive copy for read-only consumers.
+ *
+ * <p>A transient {@link #isTodoDirty() todoDirty} flag lets tools signal that the todo list was
+ * modified during the current turn. Middleware can observe this flag to emit change events, then
+ * clear it via {@link #clearTodoDirty()}.
  */
 public final class TaskContextState {
 
     private final List<Task> tasks;
+
+    /**
+     * Transient dirty flag — set by {@code TodoTools} after mutating the list, read and cleared by
+     * middleware (e.g. {@code TaskPlanMiddleware}) to emit {@code TODO_CHANGED} events. Not
+     * serialized.
+     */
+    @JsonIgnore
+    private boolean todoDirty;
 
     /** Construct an empty context. */
     public TaskContextState() {
@@ -49,6 +62,21 @@ public final class TaskContextState {
     /** Live, mutable handle for tool implementations that need to append/remove tasks in place. */
     public List<Task> tasksMutable() {
         return tasks;
+    }
+
+    /** Mark the todo list as changed during the current turn. */
+    public void markTodoDirty() {
+        this.todoDirty = true;
+    }
+
+    /** Whether the todo list was modified since the last {@link #clearTodoDirty()}. */
+    public boolean isTodoDirty() {
+        return todoDirty;
+    }
+
+    /** Clear the dirty flag (called by middleware after observing and acting on the change). */
+    public void clearTodoDirty() {
+        this.todoDirty = false;
     }
 
     @Override

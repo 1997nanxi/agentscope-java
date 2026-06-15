@@ -30,14 +30,15 @@ export interface ChatEvent {
   sessionKey?: string;
   blockId?: string;
   delta?: string;
-  // Plan event fields
-  plan?: unknown;
+  // Plan event fields (from PlanEventBus SSE)
   planId?: string;
+  planTitle?: string;
+  planJson?: string;   // JSON-serialized TaskPlan
   stepId?: string;
-  stepStatus?: string;
-  result?: string;
-  summary?: string;
-  // HITL event fields
+  stepTitle?: string;
+  newStatus?: string;  // StepStatus for plan_status_changed
+  summary?: string;    // for plan_completed
+  // HITL event fields (from HitlEventBus SSE)
   replyId?: string;
   toolNames?: string;
   toolCallsJson?: string;

@@ -17,11 +17,13 @@ import ChannelDetailPage from './pages/ChannelDetailPage';
 import AppShell from './components/AppShell';
 import AgentLayout from './components/AgentLayout';
 import { ChatProvider } from './stores/ChatStore';
+import { PlanProvider } from './stores/PlanStore';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ChatProvider>
-      <BrowserRouter>
+      <PlanProvider>
+        <BrowserRouter>
         <Routes>
           <Route element={<AppShell />}>
             <Route path="/" element={<Navigate to="/agents" replace />} />
@@ -48,6 +50,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           </Route>
         </Routes>
       </BrowserRouter>
+    </PlanProvider>
     </ChatProvider>
   </React.StrictMode>,
 );

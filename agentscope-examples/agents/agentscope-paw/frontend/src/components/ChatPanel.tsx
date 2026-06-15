@@ -6,6 +6,11 @@ import ToolCallBlock from './ToolCallBlock';
 import ThinkingBlock from './ThinkingBlock';
 import MarkdownBubble from './MarkdownBubble';
 import { Message, ToolEntry, useChatStore, cacheKey as buildCacheKey } from '../stores/ChatStore';
+import { usePlanStore } from '../stores/PlanStore';
+import type { TaskPlan, StepStatus } from '../types/plan';
+import type { HitlConfirmEvent } from '../types/hitl';
+import { PlanCard } from './PlanCard';
+import { HitlConfirmDialog } from './HitlConfirmDialog';
 
 /** Memoized markdown bubble to skip reconciliation when source hasn't changed */
 const MemoMarkdownBubble = React.memo(MarkdownBubble);
@@ -378,6 +383,8 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   const [sessionKey, setSessionKey] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const { dispatch: planDispatch } = usePlanStore();
+  const [hitlPending, setHitlPending] = useState<HitlConfirmEvent | null>(null);
 
   // Derive messages from the shared cache, keyed by agentId + sessionKey.
   const ck = buildCacheKey(agentId, sessionKey);
@@ -564,6 +571,38 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
             type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyMsg.id,
             patch: { pending: accPending, text: accText },
           });
+        } else if (evt.type === 'plan_created') {
+          if (evt.planJson) {
+            try {
+              const plan: TaskPlan = JSON.parse(evt.planJson);
+              planDispatch({ type: 'PLAN_CREATED', plan });
+            } catch { /* ignore parse error */ }
+          }
+        } else if (evt.type === 'plan_status_changed') {
+          if (evt.planId && evt.stepId && evt.newStatus) {
+            planDispatch({
+              type: 'PLAN_STATUS_CHANGED',
+              planId: evt.planId,
+              stepId: evt.stepId,
+              stepTitle: evt.stepTitle ?? '',
+              newStatus: evt.newStatus as StepStatus,
+            });
+          }
+        } else if (evt.type === 'plan_completed') {
+          if (evt.planId) {
+            planDispatch({
+              type: 'PLAN_COMPLETED',
+              planId: evt.planId,
+              summary: evt.summary ?? '',
+            });
+          }
+        } else if (evt.type === 'hitl_require_confirm') {
+          setHitlPending({
+            type: 'hitl_require_confirm',
+            replyId: evt.replyId,
+            toolNames: evt.toolNames,
+            toolCallsJson: evt.toolCallsJson,
+          });
         }
       }
     } catch (e: unknown) {
@@ -649,6 +688,7 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
         {messages.map(m => (
           <MessageBubble key={m.id} m={m} />
         ))}
+        {sessionKey && <PlanCard agentId={agentId} sessionKey={sessionKey} />}
       </div>
       <Composer
         agentId={agentId}
@@ -659,6 +699,14 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
         onSend={handleSend}
         inputRef={inputRef}
       />
+      {hitlPending && sessionKey && (
+        <HitlConfirmDialog
+          agentId={agentId}
+          sessionKey={sessionKey}
+          event={hitlPending}
+          onResolved={() => setHitlPending(null)}
+        />
+      )}
     </div>
   );
 }

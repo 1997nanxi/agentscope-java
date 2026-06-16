@@ -19,12 +19,16 @@ import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.event.ToolResultStartEvent;
+import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.harness.agent.HarnessAgent;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -77,7 +81,64 @@ public class ToolNotificationMiddleware implements MiddlewareBase {
                 }
             }
         }
-        return next.apply(input);
+
+        Flux<AgentEvent> resultFlux = next.apply(input);
+
+        if (sessionKey == null) {
+            return resultFlux;
+        }
+
+        // Intercept tool result events to publish TOOL_RESULT to the bus.
+        // Track accumulated text per toolCallId so we can send a single result event
+        // when TOOL_RESULT_END arrives.
+        Map<String, StringBuilder> resultAccumulators = new ConcurrentHashMap<>();
+        Map<String, String> callIdToToolName = new ConcurrentHashMap<>();
+
+        return resultFlux.doOnNext(event -> {
+            if (event instanceof ToolResultStartEvent start) {
+                String toolCallId = start.getToolCallId();
+                resultAccumulators.put(toolCallId, new StringBuilder());
+                if (start.getToolCallName() != null) {
+                    callIdToToolName.put(toolCallId, start.getToolCallName());
+                }
+            } else if (event instanceof ToolResultTextDeltaEvent delta) {
+                String toolCallId = delta.getToolCallId();
+                StringBuilder sb = resultAccumulators.get(toolCallId);
+                if (sb != null && delta.getDelta() != null) {
+                    sb.append(delta.getDelta());
+                }
+            } else if (event instanceof ToolResultEndEvent end) {
+                String toolCallId = end.getToolCallId();
+                StringBuilder sb = resultAccumulators.remove(toolCallId);
+                String toolName = callIdToToolName.remove(toolCallId);
+                if (toolName == null) {
+                    toolName = "tool";
+                }
+
+                String resultText = sb != null ? sb.toString() : "";
+
+                Map<String, Object> resultData = new LinkedHashMap<>();
+                resultData.put("result", resultText);
+                if (end.getState() != null) {
+                    resultData.put("state", end.getState().getValue());
+                }
+
+                try {
+                    bus.publish(
+                            ToolEventBus.ToolEvent.toolResult(sessionKey, toolName, resultData));
+                    log.debug(
+                            "Published TOOL_RESULT event: session={}, tool={}, state={}",
+                            sessionKey,
+                            toolName,
+                            end.getState());
+                } catch (Exception e) {
+                    log.debug(
+                            "Failed to publish tool result event for {}: {}",
+                            toolName,
+                            e.getMessage());
+                }
+            }
+        });
     }
 
     private static String resolveSessionKey(Agent agent) {

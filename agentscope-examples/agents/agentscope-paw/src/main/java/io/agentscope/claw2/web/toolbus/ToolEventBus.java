@@ -62,5 +62,10 @@ public class ToolEventBus {
                 String sessionKey, String toolName, Map<String, Object> input) {
             return new ToolEvent(sessionKey, "TOOL_CALL", toolName, input);
         }
+
+        public static ToolEvent toolResult(
+                String sessionKey, String toolName, Map<String, Object> result) {
+            return new ToolEvent(sessionKey, "TOOL_RESULT", toolName, result);
+        }
     }
 }

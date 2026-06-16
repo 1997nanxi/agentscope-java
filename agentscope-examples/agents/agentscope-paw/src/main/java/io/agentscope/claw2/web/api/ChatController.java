@@ -36,6 +36,8 @@ import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.event.ConfirmResult;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.harness.agent.gateway.ChannelManager;
 import io.agentscope.harness.agent.gateway.MsgContext;
 import io.agentscope.harness.agent.gateway.channel.Channel;
@@ -46,6 +48,7 @@ import io.agentscope.harness.agent.gateway.channel.chatui.ChatUiChannel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -132,9 +135,13 @@ public class ChatController {
      * @param message     the text message
      * @param sessionKey  optional session key for routing (reserved for future use)
      * @param attachments optional list of inline base64 attachments; may be null or empty
+     * @param metadata    optional metadata (e.g. HITL confirm results)
      */
     public record ChatRequest(
-            String message, String sessionKey, List<AttachmentPayload> attachments) {}
+            String message,
+            String sessionKey,
+            List<AttachmentPayload> attachments,
+            Map<String, Object> metadata) {}
 
     /** Response for the synchronous endpoint. */
     public record ChatResponse(String reply, String sessionKey) {}
@@ -145,6 +152,26 @@ public class ChatController {
      * decide whether to fetch turns on mount.
      */
     public record CurrentSessionResponse(String sessionKey, boolean exists) {}
+
+    /**
+     * Request body for the HITL (Human-In-The-Loop) confirm endpoint.
+     *
+     * @param sessionKey the session key the agent is paused in
+     * @param replyId    the reply ID from the RequireUserConfirmEvent
+     * @param confirms   per-tool-call confirmation decisions
+     */
+    public record HitlConfirmRequest(
+            String sessionKey,
+            String replyId,
+            List<ConfirmPayload> confirms) {}
+
+    /**
+     * A single tool-call confirmation decision within a {@link HitlConfirmRequest}.
+     *
+     * @param confirmed whether the user approved this tool call
+     * @param toolCall  the original {@link ToolUseBlock} from the RequireUserConfirmEvent
+     */
+    public record ConfirmPayload(boolean confirmed, ToolUseBlock toolCall) {}
 
     /** SSE streaming endpoint. */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -158,41 +185,16 @@ public class ChatController {
         }
 
         String gateKey = resolveGateKey(agentId);
-        String existingSessionKey = findSessionKeyByGate(gateKey);
-        Sinks.One<Boolean> done = Sinks.one();
-        Flux<ServerSentEvent<String>> toolEvents =
-                existingSessionKey != null
-                        ? toolEventBus
-                                .subscribe(existingSessionKey)
-                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
-                                .map(this::toToolFrame)
-                                .onErrorResume(ex -> Flux.empty())
-                        : Flux.empty();
-        Flux<ServerSentEvent<String>> thinkingEvents =
-                existingSessionKey != null && thinkingEventBus != null
-                        ? thinkingEventBus
-                                .subscribe(existingSessionKey)
-                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
-                                .map(this::toThinkingFrame)
-                                .onErrorResume(ex -> Flux.empty())
-                        : Flux.empty();
-        Flux<ServerSentEvent<String>> planEvents =
-                existingSessionKey != null && planEventBus != null
-                        ? planEventBus
-                                .subscribe(existingSessionKey)
-                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
-                                .map(this::toPlanFrame)
-                                .onErrorResume(ex -> Flux.empty())
-                        : Flux.empty();
-        Flux<ServerSentEvent<String>> hitlEvents =
-                existingSessionKey != null && hitlEventBus != null
-                        ? hitlEventBus
-                                .subscribe(existingSessionKey)
-                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
-                                .map(this::toHitlFrame)
-                                .onErrorResume(ex -> Flux.empty())
-                        : Flux.empty();
 
+        // done sink must be created first — both agentCall and event subscriptions reference it.
+        Sinks.One<Boolean> done = Sinks.one();
+
+        // Create the agent call BEFORE event subscriptions. gateway.run()
+        // creates the session synchronously via resolveOrCreateMainSession(),
+        // but the returned Mono is lazy — the agent only starts executing
+        // when subscribed to (inside Flux.merge below). By resolving the
+        // session key first, event bus subscriptions are guaranteed to
+        // match the session the agent publishes events under.
         Mono<Flux<ServerSentEvent<String>>> agentCall =
                 executeChat(agentId, req.message(), req.attachments())
                         .map(
@@ -229,6 +231,42 @@ public class ChatController {
                                                                     "error",
                                                                     ex.getMessage()))));
                                 });
+
+        // Session is already created by executeChat() → gateway.run() above,
+        // so findSessionKeyByGate() reliably returns the key even on first message.
+        String existingSessionKey = findSessionKeyByGate(gateKey);
+        Flux<ServerSentEvent<String>> toolEvents =
+                existingSessionKey != null
+                        ? toolEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toToolFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> thinkingEvents =
+                existingSessionKey != null && thinkingEventBus != null
+                        ? thinkingEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toThinkingFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> planEvents =
+                existingSessionKey != null && planEventBus != null
+                        ? planEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toPlanFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> hitlEvents =
+                existingSessionKey != null && hitlEventBus != null
+                        ? hitlEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toHitlFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
 
         return Flux.merge(
                 toolEvents,
@@ -278,6 +316,90 @@ public class ChatController {
                             String sessionKey = findSessionKeyByGate(gateKey);
                             return new ChatResponse(text, sessionKey);
                         });
+    }
+
+    /**
+     * SSE streaming endpoint for HITL (Human-In-The-Loop) confirmation.
+     *
+     * <p>Called after the user approves/rejects tool calls in the {@code HitlConfirmDialog}.
+     * Builds a user message carrying {@link ConfirmResult}s in
+     * {@link Msg#METADATA_CONFIRM_RESULTS} metadata, then runs the agent and streams back
+     * the continued response (tokens, tool events, plan events, HITL events, done/error).
+     */
+    @PostMapping(value = "/hitl/confirm/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> hitlConfirmStream(
+            @PathVariable("agentId") String agentId,
+            @RequestBody HitlConfirmRequest req) {
+        String gateKey = resolveGateKey(agentId);
+        String existingSessionKey =
+                req.sessionKey() != null ? req.sessionKey() : findSessionKeyByGate(gateKey);
+
+        Sinks.One<Boolean> done = Sinks.one();
+        Flux<ServerSentEvent<String>> toolEvents =
+                existingSessionKey != null
+                        ? toolEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toToolFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> thinkingEvents =
+                existingSessionKey != null && thinkingEventBus != null
+                        ? thinkingEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toThinkingFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> planEvents =
+                existingSessionKey != null && planEventBus != null
+                        ? planEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toPlanFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+        Flux<ServerSentEvent<String>> hitlEvents =
+                existingSessionKey != null && hitlEventBus != null
+                        ? hitlEventBus
+                                .subscribe(existingSessionKey)
+                                .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                                .map(this::toHitlFrame)
+                                .onErrorResume(ex -> Flux.empty())
+                        : Flux.empty();
+
+        Mono<Flux<ServerSentEvent<String>>> agentCall =
+                executeHitlConfirm(agentId, req)
+                        .map(reply -> {
+                            String text =
+                                    reply.getTextContent() != null
+                                            ? reply.getTextContent() : "";
+                            done.tryEmitValue(true);
+                            Map<String, Object> doneFrame = new LinkedHashMap<>();
+                            doneFrame.put("type", "done");
+                            String resolved = findSessionKeyByGate(gateKey);
+                            if (resolved != null) {
+                                doneFrame.put("sessionKey", resolved);
+                            }
+                            return Flux.just(
+                                    sse("token", Map.of("type", "token", "data", text)),
+                                    sse("done", doneFrame));
+                        })
+                        .onErrorResume(ex -> {
+                            done.tryEmitValue(true);
+                            Map<String, Object> errFrame = new LinkedHashMap<>();
+                            errFrame.put("type", "error");
+                            errFrame.put("error", ex.getMessage() != null
+                                    ? ex.getMessage() : ex.getClass().getSimpleName());
+                            return Mono.just(Flux.just(sse("error", errFrame)));
+                        });
+
+        return Flux.merge(Flux.just(),
+                toolEvents,
+                thinkingEvents,
+                planEvents,
+                hitlEvents,
+                Flux.from(agentCall.flatMapMany(f -> f)));
     }
 
     // -----------------------------------------------------------------
@@ -478,6 +600,41 @@ public class ChatController {
         RouteResult route = resolveRoute(agentId, message);
         Msg userMsg = buildUserMessage(message, attachments);
         return gateway.run(route.context(), List.of(userMsg), route.outboundAddress());
+    }
+
+    /**
+     * Runs the agent with a HITL confirmation message. The message carries
+     * {@link ConfirmResult}s under the {@link Msg#METADATA_CONFIRM_RESULTS} metadata key
+     * so the agent core can resume from its paused ASKING state.
+     */
+    private Mono<Msg> executeHitlConfirm(String agentId, HitlConfirmRequest req) {
+        RouteResult route = resolveRoute(agentId, "[HITL confirm]");
+        Msg userMsg = buildHitlConfirmMessage(req);
+        return gateway.run(route.context(), List.of(userMsg), route.outboundAddress());
+    }
+
+    /**
+     * Builds a USER {@link Msg} that carries a {@link TextBlock} describing the HITL
+     * decision, plus the list of {@link ConfirmResult}s in metadata under
+     * {@link Msg#METADATA_CONFIRM_RESULTS}.
+     */
+    private Msg buildHitlConfirmMessage(HitlConfirmRequest req) {
+        List<ConfirmResult> results = new ArrayList<>();
+        StringBuilder desc = new StringBuilder("[HITL] ");
+        if (req.confirms() != null) {
+            for (ConfirmPayload cp : req.confirms()) {
+                results.add(new ConfirmResult(cp.confirmed(), cp.toolCall()));
+                String toolName = cp.toolCall() != null ? cp.toolCall().getName() : "unknown";
+                desc.append(toolName).append(cp.confirmed() ? " approved; " : " rejected; ");
+            }
+        }
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put(Msg.METADATA_CONFIRM_RESULTS, results);
+        return Msg.builder()
+                .role(MsgRole.USER)
+                .textContent(desc.toString().trim())
+                .metadata(metadata)
+                .build();
     }
 
     /**

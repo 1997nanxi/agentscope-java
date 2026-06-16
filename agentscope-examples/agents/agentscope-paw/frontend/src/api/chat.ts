@@ -1,3 +1,5 @@
+import type { HitlConfirmRequest } from '../types/hitl';
+
 /** Inline base64 attachment matching the backend AttachmentPayload record. */
 export interface AttachmentPayload {
   /** Human-readable file name, e.g. "screenshot.png" */
@@ -55,17 +57,10 @@ export async function currentSession(agentId: string): Promise<CurrentSession> {
   return res.json();
 }
 
-import type { ConfirmResult } from '../types/hitl';
-
-export async function* stream(agentId: string, req: ChatRequest): AsyncGenerator<ChatEvent> {
-  const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chat/stream`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
-  });
-  if (!res.ok || !res.body) throw new Error(`Chat stream failed: ${res.status}`);
-
-  const reader = res.body.getReader();
+/**
+ * SSE-parse helper shared by stream() and streamHitlConfirm().
+ */
+async function* parseSSE(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<ChatEvent> {
   const dec = new TextDecoder();
   let buf = '';
   while (true) {
@@ -89,26 +84,37 @@ export async function* stream(agentId: string, req: ChatRequest): AsyncGenerator
   }
 }
 
-/**
- * Send a chat message with ConfirmResult in metadata.
- * This is the primary HITL mechanism — the Agent core reads
- * METADATA_CONFIRM_RESULTS from the message to resume execution.
- */
-export async function sendConfirmResult(
-  agentId: string,
-  sessionKey: string,
-  confirm: ConfirmResult,
-): Promise<void> {
-  const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chat`, {
+export async function* stream(agentId: string, req: ChatRequest): AsyncGenerator<ChatEvent> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chat/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      sessionKey,
-      message: `[HITL] User ${confirm.approved ? 'approved' : 'rejected'}: ${confirm.toolName}`,
-      metadata: {
-        confirmResults: [confirm],
-      },
-    }),
+    body: JSON.stringify(req),
   });
-  if (!res.ok) throw new Error(`sendConfirmResult failed: ${res.status}`);
+  if (!res.ok || !res.body) throw new Error(`Chat stream failed: ${res.status}`);
+  yield* parseSSE(res.body.getReader());
+}
+
+/**
+ * Send a HITL confirm result and stream the agent's continued response.
+ * POST /api/agents/{agentId}/chat/hitl/confirm/stream
+ *
+ * The agent core reads METADATA_CONFIRM_RESULTS from the message metadata
+ * to resume execution from its paused ASKING state.
+ */
+export async function* streamHitlConfirm(
+  agentId: string,
+  req: HitlConfirmRequest,
+): AsyncGenerator<ChatEvent> {
+  const res = await fetch(
+    `/api/agents/${encodeURIComponent(agentId)}/chat/hitl/confirm/stream`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    },
+  );
+  if (!res.ok || !res.body) {
+    throw new Error(`HITL confirm stream failed: ${res.status}`);
+  }
+  yield* parseSSE(res.body.getReader());
 }

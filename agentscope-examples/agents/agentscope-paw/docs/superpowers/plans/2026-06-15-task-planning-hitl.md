@@ -4,11 +4,13 @@
 
 **Goal:** 为 PAW 增加结构化任务规划与人机交互能力——LLM 生成结构化计划，用户在前端审批/修改，Agent 按计划逐步执行，高风险步骤暂停等待人工确认。
 
-**Architecture:** 四层变更：(1) agentscope-core 新增 TaskPlan/PlanStep 领域模型、3 个 AgentEvent 子类（PlanCreatedEvent/PlanStatusChangedEvent/PlanCompletedEvent）、TaskPlanContextState，修改 AgentState 增加 taskPlanContext 字段；(2) agentscope-harness 新增 PlanParser、TaskPlanMiddleware（system prompt 注入 + DENY 拦截 + 事件发射）、PlanStepTool（步骤状态更新 + 事件发射），增强 PlanExitTool（checkPermissions 解析计划并发射 PlanCreatedEvent + ASK 审批流）；(3) agentscope-paw 后端新增 PlanEventBus（Sinks 模式，跟随 ThinkingEventBus）、HarnessGateway.publishPlanEvent() 桥接、ChatController SSE 合并 planEvents、PlanController + PendingApprovalRegistry；(4) 前端新增 PlanStore + PlanCard 组件族 + ChatPanel 集成。
+**Architecture:** 四层变更：(1) agentscope-core 新增 TaskPlan/PlanStep 领域模型、3 个 AgentEvent 子类（PlanCreatedEvent/PlanStatusChangedEvent/PlanCompletedEvent）、TaskPlanContextState，修改 AgentState 增加 taskPlanContext 字段；(2) agentscope-harness 新增 PlanParser、TaskPlanMiddleware（system prompt 注入 + DENY 拦截 + 事件发射）、PlanStepTool（步骤状态更新 + 事件发射），增强 PlanExitTool（checkPermissions 解析计划并发射 PlanCreatedEvent + ASK 审批流）；(3) agentscope-paw 后端新增 PlanEventBus（Sinks 模式，计划事件）、**HitlEventBus（Sinks 模式，HITL 确认事件）**、HarnessGateway.publishPlanEvent() **+ publishHitlEvent()** 桥接、ChatController SSE 合并 planEvents **+ hitlEvents**、PlanController + PendingApprovalRegistry；(4) 前端新增 PlanStore + PlanCard 组件族 + **HitlConfirmDialog 组件** + ChatPanel 集成。
 
-**事件流：** Tool/Middleware → AgentEventEmitter（Reactor Context）→ AgentEvent 子类 → HarnessGateway.doOnNext() → PlanEventBus.publish() → ChatController SSE merge → 前端 PlanStore dispatch → PlanCard 渲染。
+**事件流（Plan）：** Tool/Middleware → AgentEventEmitter（Reactor Context）→ PlanCreatedEvent/PlanStatusChangedEvent/PlanCompletedEvent → HarnessGateway.doOnNext() → PlanEventBus.publish() → ChatController SSE merge → 前端 PlanStore dispatch → PlanCard 渲染。
 
-**审批流：** PlanExitTool.checkPermissions() → 解析计划 → 存储 PENDING_APPROVAL → 发射 PlanCreatedEvent → PermissionDecision.ask() → Agent 暂停（REQUIRE_USER_CONFIRM + REQUEST_STOP）→ 前端渲染 PlanCard → 用户确认 → Agent 恢复 → callAsync() 设置 APPROVED → 退出 plan mode → TaskPlanMiddleware.onSystemPrompt() 检测 APPROVED→EXECUTING 转换 → LLM 自驱动按步骤执行。
+**事件流（HITL）：** Agent.checkPermissions() → PermissionDecision.ask() → RequireUserConfirmEvent + RequestStopEvent → HarnessGateway.doOnNext() → **HitlEventBus.publish()** → ChatController SSE merge → 前端 **dispatch HITL_REQUIRE_CONFIRM** → **HitlConfirmDialog 渲染** → 用户确认 → **前端发送带 METADATA_CONFIRM_RESULTS 的 chat 消息** → Agent 恢复执行。
+
+**审批流：** PlanExitTool.checkPermissions() → 解析计划 → 存储 PENDING_APPROVAL → 发射 PlanCreatedEvent → PermissionDecision.ask() → **Agent 发射 RequireUserConfirmEvent + RequestStopEvent → 暂停** → **HitlEventBus 转发到 SSE** → 前端渲染 PlanCard + HitlConfirmDialog → 用户确认 → **前端发送 ConfirmResult** → Agent 恢复 → callAsync() 设置 APPROVED → 退出 plan mode → TaskPlanMiddleware.onSystemPrompt() 检测 APPROVED→EXECUTING 转换 → LLM 自驱动按步骤执行。
 
 **Tech Stack:** Java 17 + Spring Boot WebFlux（后端）；React 18 + TypeScript + useReducer/Context（前端）；Jackson JSON（序列化）；JUnit 5 + Mockito（测试）。
 
@@ -56,8 +58,10 @@
 | 文件 | 动作 | 职责 |
 |------|------|------|
 | `src/main/java/io/agentscope/claw2/web/plan/PendingApprovalRegistry.java` | 新增 | CompletableFuture 注册表 |
-| `src/main/java/io/agentscope/claw2/web/plan/PlanEventBus.java` | 新增 | Reactor Sinks 事件总线（跟随 ThinkingEventBus 模式） |
+| `src/main/java/io/agentscope/claw2/web/plan/PlanEventBus.java` | 新增 | Reactor Sinks 事件总线——计划事件（跟随 ThinkingEventBus 模式） |
+| `src/main/java/io/agentscope/claw2/web/plan/HitlEventBus.java` | 新增 | Reactor Sinks 事件总线——HITL 确认事件（RequireUserConfirm/RequestStop） |
 | `src/main/java/io/agentscope/claw2/web/api/PlanController.java` | 新增 | 计划 REST API |
+| `src/test/java/io/agentscope/claw2/web/plan/HitlEventBusTest.java` | 新增 | HitlEventBus 单元测试 |
 
 ### agentscope-paw 前端
 
@@ -73,8 +77,9 @@
 | `frontend/src/components/PlanActionBar.tsx` | 新增 | 底部操作栏 |
 | `frontend/src/components/PlanEditPanel.tsx` | 新增 | 编辑模式 |
 | `frontend/src/components/PlanSummary.tsx` | 新增 | 完成摘要 |
-| `frontend/src/components/ChatPanel.tsx` | 修改 | 识别 plan 事件 + 渲染 PlanCard |
-| `frontend/src/api/chat.ts` | 修改 | ChatEvent 类型扩展 |
+| `frontend/src/components/HitlConfirmDialog.tsx` | 新增 | **HITL 确认对话框（接收 RequireUserConfirmEvent，展示确认/拒绝按钮，发送 ConfirmResult）** |
+| `frontend/src/components/ChatPanel.tsx` | 修改 | 识别 plan 事件 + HITL 事件 + 渲染 PlanCard + HitlConfirmDialog |
+| `frontend/src/api/chat.ts` | 修改 | ChatEvent 类型扩展（plan_* + hitl_*） |
 | `frontend/src/main.tsx` | 修改 | 挂载 PlanProvider |
 
 > **所有 paw 路径的根目录：** `agentscope-examples/agents/agentscope-paw/`
@@ -1658,9 +1663,12 @@ git commit -m "feat(harness): add update_plan_step tool with real state update a
 > **Approval flow clarification:** The existing HITL pattern handles approval blocking automatically:
 > 1. `PlanExitTool.checkPermissions()` returns `PermissionDecision.ask()` → Agent emits `RequireUserConfirmEvent` + `RequestStopEvent` → Agent pauses
 > 2. In `checkPermissions()`, we parse the plan file and emit `PlanCreatedEvent` so frontend can render PlanCard BEFORE showing the confirm dialog
-> 3. Frontend receives `plan_exit` tool_call → receives `PlanCreatedEvent` (with plan content) → renders PlanCard with approve/reject buttons
-> 4. User clicks approve → confirm result sent in next message metadata → Agent resumes → `callAsync()` runs
-> 5. `callAsync()` reads existing plan from state, sets status to APPROVED, exits plan mode
+> 3. **HitlEventBus（Task 9）转发 `RequireUserConfirmEvent` 到 SSE** → 前端收到 `hitl_require_confirm` 事件 → 渲染 HitlConfirmDialog
+> 4. Frontend receives `plan_created` event (with plan content) → renders PlanCard; receives `hitl_require_confirm` → shows confirm dialog overlay
+> 5. User clicks approve → **前端通过 chat 消息发送 ConfirmResult（`Msg.METADATA_CONFIRM_RESULTS`）** → Agent resumes → `callAsync()` runs
+> 6. `callAsync()` reads existing plan from state, sets status to APPROVED, exits plan mode
+>
+> **关键：** HITL 的确认不走 `PendingApprovalRegistry` REST API，而是走 Agent 内核的 `ConfirmResult` 机制（通过 chat 消息 metadata 传递）。`PendingApprovalRegistry` 仅作为辅助状态跟踪。
 
 - [ ] **Step 1: Enhance PlanExitTool.checkPermissions() — parse plan + emit event**
 
@@ -2019,9 +2027,245 @@ git commit -m "feat(paw): add PlanEventBus, wire HarnessGateway + ChatController
 
 ---
 
+### Task 9: HitlEventBus + HITL SSE Forwarding (Critical Gap Fix)
+
+**Files:**
+- Create: `agentscope-paw/src/main/java/io/agentscope/claw2/web/plan/HitlEventBus.java`
+- Modify: `agentscope-paw/src/main/java/io/agentscope/claw2/runtime/gateway/HarnessGateway.java`
+- Modify: `agentscope-paw/src/main/java/io/agentscope/claw2/web/api/ChatController.java`
+- Create: `agentscope-paw/src/test/java/io/agentscope/claw2/web/plan/HitlEventBusTest.java`
+
+---
+
+> **Why this task exists:** Task 8 的 PlanEventBus 只处理计划事件（PlanCreated/PlanStatusChanged/PlanCompleted），**不转发 `RequireUserConfirmEvent`**。但 Agent 内核的 HITL 机制依赖前端收到该事件后才能渲染确认对话框。如果不在 SSE 层转发，前端永远无法知道 Agent 在等待确认——**整个审批流断裂**。
+>
+> **Pattern:** 与 PlanEventBus 完全对称，遵循 `ThinkingEventBus` → `ToolEventBus` → `PlanEventBus` → **`HitlEventBus`** 的统一 Sinks 模式。
+
+- [ ] **Step 1: Write the test**
+
+Create `agentscope-paw/src/test/java/io/agentscope/claw2/web/plan/HitlEventBusTest.java`:
+
+```java
+package io.agentscope.claw2.web.plan;
+
+import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;
+import reactor.test.StepVerifier;
+
+class HitlEventBusTest {
+
+    @Test
+    void publishAndSubscribeRequireConfirm() {
+        HitlEventBus bus = new HitlEventBus();
+        HitlEventBus.HitlEvent event = HitlEventBus.HitlEvent.requireConfirm(
+                "session-1", "plan-exit",
+                "The agent wants to finish planning and start executing. "
+                        + "Approve to continue in BUILD mode, or reject to keep planning.");
+
+        StepVerifier.create(bus.subscribe("session-1").take(1))
+                .then(() -> bus.publish(event))
+                .assertNext(e -> {
+                    assertEquals("session-1", e.sessionKey());
+                    assertEquals("HITL_REQUIRE_CONFIRM", e.eventType());
+                    assertEquals("plan-exit", e.toolName());
+                    assertNotNull(e.message());
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void subscribeFiltersBySessionKey() {
+        HitlEventBus bus = new HitlEventBus();
+        HitlEventBus.HitlEvent e1 = HitlEventBus.HitlEvent.requireConfirm(
+                "session-1", "tool-a", "msg-a");
+        HitlEventBus.HitlEvent e2 = HitlEventBus.HitlEvent.requireConfirm(
+                "session-2", "tool-b", "msg-b");
+
+        StepVerifier.create(bus.subscribe("session-1").take(1))
+                .then(() -> {
+                    bus.publish(e1);
+                    bus.publish(e2);
+                })
+                .assertNext(e -> assertEquals("tool-a", e.toolName()))
+                .verifyComplete();
+    }
+
+    @Test
+    void requestStopEvent() {
+        HitlEventBus bus = new HitlEventBus();
+        HitlEventBus.HitlEvent event = HitlEventBus.HitlEvent.requestStop("session-1");
+
+        StepVerifier.create(bus.subscribe("session-1").take(1))
+                .then(() -> bus.publish(event))
+                .assertNext(e -> assertEquals("HITL_REQUEST_STOP", e.eventType()))
+                .verifyComplete();
+    }
+}
+```
+
+- [ ] **Step 2: Create HitlEventBus**
+
+Create `agentscope-paw/src/main/java/io/agentscope/claw2/web/plan/HitlEventBus.java`:
+
+```java
+package io.agentscope.claw2.web.plan;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
+
+/**
+ * HITL (Human-In-The-Loop) event bus — forwards RequireUserConfirmEvent
+ * and RequestStopEvent from the agent core to the frontend SSE stream.
+ *
+ * Follows the same Sinks pattern as ThinkingEventBus / PlanEventBus.
+ */
+@Component
+public class HitlEventBus {
+
+    private final Sinks.Many<HitlEvent> sink =
+            Sinks.many().multicast().onBackpressureBuffer(64, false);
+
+    public void publish(HitlEvent event) {
+        sink.tryEmitNext(event);
+    }
+
+    public Flux<HitlEvent> subscribe(String sessionKey) {
+        return sink.asFlux().filter(e -> sessionKey.equals(e.sessionKey()));
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record HitlEvent(
+            String sessionKey, String eventType,
+            String toolName, String message,
+            String confirmId) {
+
+        /** Agent 请求用户确认（对应 RequireUserConfirmEvent） */
+        public static HitlEvent requireConfirm(
+                String sessionKey, String toolName, String message) {
+            return new HitlEvent(sessionKey, "HITL_REQUIRE_CONFIRM",
+                    toolName, message, null);
+        }
+
+        /** Agent 请求停止（对应 RequestStopEvent） */
+        public static HitlEvent requestStop(String sessionKey) {
+            return new HitlEvent(sessionKey, "HITL_REQUEST_STOP",
+                    null, null, null);
+        }
+    }
+}
+```
+
+- [ ] **Step 3: Add publishHitlEvent() to HarnessGateway**
+
+In `HarnessGateway.java`, add a field:
+
+```java
+    private final HitlEventBus hitlEventBus; // injected via constructor
+```
+
+Add method (following `publishPlanEvent` pattern):
+
+```java
+    private void publishHitlEvent(String sessionKey, AgentEvent event) {
+        if (hitlEventBus == null || event == null) return;
+        try {
+            if (event instanceof RequireUserConfirmEvent e) {
+                hitlEventBus.publish(HitlEventBus.HitlEvent.requireConfirm(
+                        sessionKey,
+                        e.getToolName() != null ? e.getToolName() : "unknown",
+                        e.getMessage()));
+            } else if (event instanceof RequestStopEvent) {
+                hitlEventBus.publish(HitlEventBus.HitlEvent.requestStop(sessionKey));
+            }
+        } catch (Exception e) {
+            log.debug("Failed to publish HITL event for session {}: {}",
+                    sessionKey, e.getMessage());
+        }
+    }
+```
+
+In the `run()` method's `streamEvents()` chain, add after the existing plan event `doOnNext`:
+
+```java
+    .doOnNext(event -> publishHitlEvent(sessionKey, event))
+```
+
+> **Import needed in HarnessGateway.java:**
+> ```java
+> import io.agentscope.claw2.web.plan.HitlEventBus;
+> import io.agentscope.core.event.RequireUserConfirmEvent;
+> import io.agentscope.core.event.RequestStopEvent;
+> ```
+
+- [ ] **Step 4: Subscribe HitlEventBus in ChatController.stream()**
+
+In `ChatController.java`, add to the `stream()` method (after `planEvents`):
+
+```java
+    Flux<ServerSentEvent<String>> hitlEvents =
+            existingSessionKey != null && hitlEventBus != null
+                    ? hitlEventBus
+                            .subscribe(existingSessionKey)
+                            .takeUntilOther(done.asMono().timeout(Duration.ofMinutes(10)))
+                            .map(this::toHitlFrame)
+                            .onErrorResume(ex -> Flux.empty())
+                    : Flux.empty();
+```
+
+Add `toHitlFrame()` helper:
+
+```java
+    private ServerSentEvent<String> toHitlFrame(HitlEventBus.HitlEvent event) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("type", event.eventType().toLowerCase());
+        if (event.toolName() != null) data.put("toolName", event.toolName());
+        if (event.message() != null) data.put("message", event.message());
+        if (event.confirmId() != null) data.put("confirmId", event.confirmId());
+        return sse(event.eventType().toLowerCase(), data);
+    }
+```
+
+Add `hitlEvents` to the `Flux.merge()`:
+
+```java
+    return Flux.merge(toolEvents, thinkingEvents, planEvents, hitlEvents,
+            Flux.from(agentCall.flatMapMany(f -> f)));
+```
+
+> **Note:** SSE 流现在有 4 个事件源 + agent 主事件流：
+> - `toolEvents` — 工具调用/结果
+> - `thinkingEvents` — LLM 思考过程
+> - `planEvents` — 计划生命周期
+> - `hitlEvents` — **HITL 确认请求**（新增）
+> - `agentCallFlatFlux` — Agent 主输出（token、done、error）
+
+- [ ] **Step 5: Run tests**
+
+Run: `mvn test -pl agentscope-examples/agents/agentscope-paw -Dtest=HitlEventBusTest -q`
+Expected: PASS
+
+- [ ] **Step 6: Build & verify**
+
+Run: `mvn compile -pl agentscope-examples/agents/agentscope-paw -q`
+Expected: BUILD SUCCESS
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add agentscope-examples/agents/agentscope-paw/src/main/java/io/agentscope/claw2/web/plan/HitlEventBus.java
+git add agentscope-examples/agents/agentscope-paw/src/main/java/io/agentscope/claw2/runtime/gateway/HarnessGateway.java
+git add agentscope-examples/agents/agentscope-paw/src/main/java/io/agentscope/claw2/web/api/ChatController.java
+git add agentscope-examples/agents/agentscope-paw/src/test/java/io/agentscope/claw2/web/plan/HitlEventBusTest.java
+git commit -m "feat(paw): add HitlEventBus for RequireUserConfirmEvent SSE forwarding"
+```
+
+---
+
 ## Phase 2: PAW Backend (REST API)
 
-### Task 9: PendingApprovalRegistry + PlanController (REST API)
+### Task 10: PendingApprovalRegistry + PlanController (REST API)
 
 **Files:**
 - Create: `agentscope-paw/src/main/java/io/agentscope/claw2/web/plan/PendingApprovalRegistry.java`
@@ -2029,6 +2273,15 @@ git commit -m "feat(paw): add PlanEventBus, wire HarnessGateway + ChatController
 - Create: `agentscope-paw/src/test/java/io/agentscope/claw2/web/api/PlanControllerTest.java`
 
 ---
+
+> **⚠️ HITL 机制说明：** PlanController 的 `approve()` / `reject()` REST API 是**辅助状态跟踪**接口（用于前端查询计划状态、REST 方式获取计划列表），**不是审批流的主通道**。
+>
+> **审批主通道是 Agent 内核的 `ConfirmResult` 机制：**
+> 1. Agent 发出 `RequireUserConfirmEvent`（经 HitlEventBus → SSE → 前端 HitlConfirmDialog）
+> 2. 用户点击确认 → 前端通过 `POST /api/chat` 发送新消息，消息 metadata 中包含 `METADATA_CONFIRM_RESULTS`
+> 3. Agent 内核读取 ConfirmResult → 恢复执行 → `callAsync()` 运行
+>
+> 因此 `PendingApprovalRegistry` 的 `CompletableFuture` 仅用于 REST 层面的状态查询同步，**不参与 Agent 恢复流程**。PlanController.approve() 更新 `AgentState` 中的 `PlanStatus`，但不直接触发 Agent 恢复。
 
 - [ ] **Step 1: Write the test**
 
@@ -2329,7 +2582,7 @@ git commit -m "feat(paw): add PlanController with real state access, PendingAppr
 
 ## Phase 3: PAW Frontend
 
-### Task 10: TypeScript Types + API Layer
+### Task 11: TypeScript Types + API Layer
 
 **Files:**
 - Create: `frontend/src/types/plan.ts`
@@ -2442,8 +2695,8 @@ Add to `frontend/src/api/chat.ts` ChatEvent type:
 export interface ChatEvent {
   type: 'token' | 'tool_call' | 'tool_result' | 'done' | 'error'
     | 'thinking_start' | 'thinking_delta' | 'thinking_end'
-    | 'plan_created' | 'plan_approval_required' | 'plan_step_updated'
-    | 'plan_completed' | 'todo_updated' | string;
+    | 'plan_created' | 'plan_status_changed' | 'plan_completed' | 'todo_updated'
+    | 'hitl_require_confirm' | 'hitl_request_stop' | string;
   // ... existing fields ...
   plan?: unknown;  // TaskPlan for plan_created
   planId?: string;
@@ -2451,6 +2704,60 @@ export interface ChatEvent {
   stepStatus?: string;
   result?: string;
   summary?: string;
+  // HITL fields
+  toolName?: string;
+  message?: string;
+  confirmId?: string;
+}
+```
+
+- [ ] **Step 3b: Add HITL types and sendConfirmResult API**
+
+Create `frontend/src/types/hitl.ts`:
+
+```typescript
+/** HITL (Human-In-The-Loop) confirmation event from SSE */
+export interface HitlConfirmEvent {
+  type: 'hitl_require_confirm' | 'hitl_request_stop';
+  toolName?: string;
+  message: string;
+  confirmId?: string;
+}
+
+/** Confirm result sent back to agent via chat message metadata */
+export interface ConfirmResult {
+  confirmId: string;
+  toolName: string;
+  approved: boolean;
+  comment?: string;
+}
+```
+
+Add to `frontend/src/api/chat.ts`:
+
+```typescript
+/**
+ * Send a chat message with ConfirmResult in metadata.
+ * This is the primary HITL mechanism — the Agent core reads
+ * METADATA_CONFIRM_RESULTS from the message to resume execution.
+ */
+export async function sendConfirmResult(
+  agentId: string,
+  sessionKey: string,
+  confirm: ConfirmResult,
+): Promise<void> {
+  const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sessionKey,
+      message: `[HITL] User ${confirm.approved ? 'approved' : 'rejected'}: ${confirm.toolName}`,
+      metadata: {
+        confirmResults: [confirm],
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`sendConfirmResult failed: ${res.status}`);
 }
 ```
 
@@ -2468,7 +2775,7 @@ git commit -m "feat(paw-frontend): add plan types, API layer, ChatEvent extensio
 
 ---
 
-### Task 11: PlanStore + Components + ChatPanel Integration
+### Task 12: PlanStore + Components + HitlConfirmDialog + ChatPanel Integration
 
 **Files:**
 - Create: `frontend/src/stores/PlanStore.tsx`
@@ -2479,6 +2786,7 @@ git commit -m "feat(paw-frontend): add plan types, API layer, ChatEvent extensio
 - Create: `frontend/src/components/PlanActionBar.tsx`
 - Create: `frontend/src/components/PlanEditPanel.tsx`
 - Create: `frontend/src/components/PlanSummary.tsx`
+- Create: `frontend/src/components/HitlConfirmDialog.tsx`
 - Modify: `frontend/src/components/ChatPanel.tsx`
 - Modify: `frontend/src/main.tsx`
 
@@ -2624,14 +2932,130 @@ Create remaining 6 sub-components per spec 6.4:
 - `PlanEditPanel.tsx` — edit mode with editable steps + reorder + add/delete
 - `PlanSummary.tsx` — completion summary with per-step results + retry button
 
-- [ ] **Step 3: Update ChatPanel for plan events**
+- [ ] **Step 3: Create HitlConfirmDialog component**
+
+Create `frontend/src/components/HitlConfirmDialog.tsx`:
+
+```tsx
+import React, { useState } from 'react';
+import type { ConfirmResult } from '../types/hitl';
+import { sendConfirmResult } from '../api/chat';
+
+interface Props {
+  agentId: string;
+  sessionKey: string;
+  toolName: string;
+  message: string;
+  confirmId?: string;
+  onResolved: () => void;
+}
+
+/**
+ * HITL confirmation dialog — displayed when the agent emits
+ * RequireUserConfirmEvent (forwarded via HitlEventBus → SSE).
+ *
+ * User clicks Approve/Reject → sends ConfirmResult via chat message
+ * with METADATA_CONFIRM_RESULTS → Agent core resumes execution.
+ */
+export function HitlConfirmDialog({
+  agentId, sessionKey, toolName, message, confirmId, onResolved,
+}: Props) {
+  const [loading, setLoading] = useState(false);
+  const [comment, setComment] = useState('');
+
+  async function handleResolve(approved: boolean) {
+    setLoading(true);
+    try {
+      const result: ConfirmResult = {
+        confirmId: confirmId ?? toolName,
+        toolName,
+        approved,
+        comment: comment || undefined,
+      };
+      await sendConfirmResult(agentId, sessionKey, result);
+      onResolved();
+    } catch (err) {
+      console.error('Failed to send confirm result:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="hitl-confirm-dialog">
+      <div className="hitl-dialog-header">
+        <span className="hitl-icon">🔒</span>
+        <span>Agent requires your confirmation</span>
+      </div>
+      <div className="hitl-dialog-body">
+        <div className="hitl-tool-name">Tool: {toolName}</div>
+        <div className="hitl-message">{message}</div>
+        <textarea
+          className="hitl-comment"
+          placeholder="Optional comment..."
+          value={comment}
+          onChange={e => setComment(e.target.value)}
+          rows={2}
+        />
+      </div>
+      <div className="hitl-dialog-actions">
+        <button
+          className="hitl-btn hitl-btn-reject"
+          onClick={() => handleResolve(false)}
+          disabled={loading}
+        >
+          Reject
+        </button>
+        <button
+          className="hitl-btn hitl-btn-approve"
+          onClick={() => handleResolve(true)}
+          disabled={loading}
+        >
+          {loading ? 'Sending...' : 'Approve'}
+        </button>
+      </div>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 4: Update ChatPanel for plan events + HITL events**
 
 In `ChatPanel.tsx`:
-1. Add plan event handling in SSE switch: `plan_created`, `plan_step_updated`, `plan_completed`
-2. Dispatch to PlanStore on each event
-3. Render `<PlanCard />` when a plan exists in the store
+1. Add plan event handling in SSE switch: `plan_created`, `plan_status_changed`, `plan_completed`
+2. Dispatch to PlanStore on each plan event
+3. **Add HITL event handling: `hitl_require_confirm`, `hitl_request_stop`**
+4. **Store HITL pending state: `const [hitlPending, setHitlPending] = useState<HitlConfirmEvent | null>(null)`**
+5. **On `hitl_require_confirm` → `setHitlPending(event)`**
+6. **On `hitl_request_stop` → no UI change (Agent is pausing, wait for confirm)**
+7. Render `<PlanCard />` when a plan exists in the store
+8. **Render `<HitlConfirmDialog />` when `hitlPending` is not null**
 
-- [ ] **Step 4: Mount PlanProvider in main.tsx**
+```tsx
+// In ChatPanel.tsx SSE event handler:
+case 'hitl_require_confirm':
+  setHitlPending({
+    type: 'hitl_require_confirm',
+    toolName: event.toolName,
+    message: event.message,
+    confirmId: event.confirmId,
+  });
+  break;
+
+// In ChatPanel.tsx render:
+{hitlPending && (
+  <HitlConfirmDialog
+    agentId={agentId}
+    sessionKey={sessionKey}
+    toolName={hitlPending.toolName ?? 'unknown'}
+    message={hitlPending.message}
+    confirmId={hitlPending.confirmId}
+    onResolved={() => setHitlPending(null)}
+  />
+)}
+```
+
+- [ ] **Step 5: Mount PlanProvider in main.tsx**
 
 ```tsx
 <ChatProvider>
@@ -2641,26 +3065,28 @@ In `ChatPanel.tsx`:
 </ChatProvider>
 ```
 
-- [ ] **Step 5: Build & verify**
+- [ ] **Step 6: Build & verify**
 
 Run: `cd agentscope-examples/agents/agentscope-paw/frontend && npx tsc --noEmit && npm run build`
 Expected: No errors, build success
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
 git add frontend/src/stores/PlanStore.tsx
 git add frontend/src/components/Plan*.tsx frontend/src/components/StepConfirmPanel.tsx
+git add frontend/src/components/HitlConfirmDialog.tsx
 git add frontend/src/components/ChatPanel.tsx
 git add frontend/src/main.tsx
-git commit -m "feat(paw-frontend): add PlanStore, PlanCard components, ChatPanel integration"
+git add frontend/src/types/hitl.ts
+git commit -m "feat(paw-frontend): add PlanStore, PlanCard, HitlConfirmDialog, ChatPanel integration"
 ```
 
 ---
 
 ## Phase 4: Integration
 
-### Task 12: Full Stack Build + Smoke Test
+### Task 13: Full Stack Build + Smoke Test
 
 ---
 
@@ -2682,13 +3108,21 @@ Expected: Build success
 - [ ] **Step 4: Manual smoke test**
 
 1. Start PAW → send complex request → verify PlanCard appears (PENDING_APPROVAL)
-2. Click "确认" → verify EXECUTING + real-time step updates
-3. Verify ASK steps show confirmation panel
-4. Verify completion → PlanCard shows COMPLETED summary
+2. **Verify HitlConfirmDialog appears（`hitl_require_confirm` SSE event 到达前端）**
+3. **Click "Approve" → verify ConfirmResult 通过 chat 消息发送 → Agent 恢复执行**
+4. Click "确认" on PlanCard → verify EXECUTING + real-time step updates
+5. Verify ASK steps show confirmation panel
+6. Verify completion → PlanCard shows COMPLETED summary
+
+> **HITL 关键验证点：**
+> - SSE 流中必须出现 `hitl_require_confirm` 事件
+> - 前端 HitlConfirmDialog 必须渲染
+> - 点击 Approve 后 Agent 必须恢复（不能卡死）
+> - 如果 SSE 没有 `hitl_require_confirm`，说明 HitlEventBus → HarnessGateway.publishHitlEvent() → ChatController SSE merge 链路断裂
 
 - [ ] **Step 5: Final commit**
 
 ```bash
 git add -A
-git commit -m "feat: task planning + HITL implementation complete"
+git commit -m "feat: task planning + HITL (Human-In-The-Loop) implementation complete"
 ```

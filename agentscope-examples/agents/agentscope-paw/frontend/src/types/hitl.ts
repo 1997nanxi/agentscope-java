@@ -6,10 +6,29 @@ export interface HitlConfirmEvent {
   toolCallsJson?: string;
 }
 
-/** Confirm result sent back to agent via chat message metadata */
+/** Minimal ToolUseBlock shape for HITL confirm — must include id for agent matching */
+export interface ToolUseBlockPayload {
+  type?: 'tool_use';
+  id: string;
+  name: string;
+  input?: Record<string, unknown>;
+  content?: string;
+  metadata?: Record<string, unknown>;
+  state?: string;
+}
+
+/**
+ * Confirm result sent back to agent core via METADATA_CONFIRM_RESULTS metadata.
+ * Mirrors io.agentscope.core.event.ConfirmResult.
+ */
 export interface ConfirmResult {
-  confirmId: string;
-  toolName: string;
-  approved: boolean;
-  comment?: string;
+  confirmed: boolean;
+  toolCall: ToolUseBlockPayload;
+}
+
+/** Payload for the HITL confirm SSE endpoint */
+export interface HitlConfirmRequest {
+  sessionKey: string;
+  replyId?: string;
+  confirms: ConfirmResult[];
 }

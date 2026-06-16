@@ -294,3 +294,26 @@ class ToolUseBlockTest {
         assertEquals(null, toolUseBlock.getContent());
     }
 }
+
+    @Test
+    void testSerializeListIncludesType() throws JsonProcessingException {
+        // 模拟 HarnessGateway 中的序列化
+        ToolUseBlock block = ToolUseBlock.builder()
+                .id("test-id")
+                .name("test-tool")
+                .input(java.util.Map.of("key", "value"))
+                .build();
+        java.util.List<ToolUseBlock> list = java.util.List.of(block);
+        
+        // 使用新的 ObjectMapper，和 HarnessGateway 一样
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        String json = mapper.writeValueAsString(list);
+        
+        System.out.println("=== LIST SERIALIZED ===");
+        System.out.println(json);
+        System.out.println("=======================");
+        
+        // 验证包含 type 字段
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"type\""));
+        org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"tool_use\""));
+    }

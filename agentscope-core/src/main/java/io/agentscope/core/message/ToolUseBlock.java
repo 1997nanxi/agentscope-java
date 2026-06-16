@@ -16,6 +16,7 @@
 package io.agentscope.core.message;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Collections;
 import java.util.HashMap;
@@ -31,6 +32,7 @@ import java.util.Map;
  * <p>The tool input is stored as a generic map of string keys to object values,
  * allowing for flexible parameter passing to different tool implementations.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public final class ToolUseBlock extends ContentBlock {
 
     /** Metadata key for Gemini thought signature (byte[] value). */
@@ -97,12 +99,12 @@ public final class ToolUseBlock extends ContentBlock {
      */
     @JsonCreator
     public ToolUseBlock(
-            @JsonProperty("id") String id,
-            @JsonProperty("name") String name,
-            @JsonProperty("input") Map<String, Object> input,
-            @JsonProperty("content") String content,
-            @JsonProperty("metadata") Map<String, Object> metadata,
-            @JsonProperty("state") ToolCallState state) {
+            @JsonProperty(value = "id", required = false) String id,
+            @JsonProperty(value = "name", required = false) String name,
+            @JsonProperty(value = "input", required = false) Map<String, Object> input,
+            @JsonProperty(value = "content", required = false) String content,
+            @JsonProperty(value = "metadata", required = false) Map<String, Object> metadata,
+            @JsonProperty(value = "state", required = false) ToolCallState state) {
         this.id = id;
         this.name = name;
         // Defensive copy to prevent external modifications

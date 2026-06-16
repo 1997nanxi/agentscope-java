@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AttachmentPayload, currentSession, stream } from '../api/chat';
+import type { ChatEvent } from '../api/chat';
 import { TurnEntry, turns as fetchTurns } from '../api/sessions';
 import ToolCallBlock from './ToolCallBlock';
 import ThinkingBlock from './ThinkingBlock';
@@ -11,6 +12,19 @@ import type { TaskPlan, StepStatus } from '../types/plan';
 import type { HitlConfirmEvent } from '../types/hitl';
 import { PlanCard } from './PlanCard';
 import { HitlConfirmDialog } from './HitlConfirmDialog';
+
+/** Extract human-readable result text from the backend's JSON-encoded toolResult payload. */
+function extractToolResultText(raw: string): string {
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed === 'string') return parsed;
+    if (parsed?.result != null) return String(parsed.result);
+    return raw;
+  } catch {
+    return raw;
+  }
+}
 
 /** Memoized markdown bubble to skip reconciliation when source hasn't changed */
 const MemoMarkdownBubble = React.memo(MarkdownBubble);
@@ -81,7 +95,7 @@ function Composer({
   busy: boolean;
   restoring: boolean;
   canSend: boolean;
-  onSend: () => void;
+  onSend: (text: string, attachments?: AttachmentPayload[]) => void;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }) {
   const [input, setInput] = useState('');
@@ -108,20 +122,11 @@ function Composer({
 
   const handleSendInternal = useCallback(() => {
     if (input.trim() || attachments.length > 0) {
-      // Expose current values via ref for parent to read before clearing
-      (inputRef.current as unknown as { _raw?: string })?._raw !== undefined ||
-        Object.defineProperty(inputRef.current as HTMLTextAreaElement, '_raw', {
-          value: input, configurable: true, writable: true,
-        });
-      (inputRef.current as unknown as { _atts?: AttachmentPayload[] })?._atts !== undefined ||
-        Object.defineProperty(inputRef.current as HTMLTextAreaElement, '_atts', {
-          value: attachments, configurable: true, writable: true,
-        });
-      onSend();
+      onSend(input, attachments.length > 0 ? attachments : undefined);
       setInput('');
       setAttachments([]);
     }
-  }, [input, attachments, onSend, inputRef]);
+  }, [input, attachments, onSend]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -386,6 +391,11 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
   const { dispatch: planDispatch } = usePlanStore();
   const [hitlPending, setHitlPending] = useState<HitlConfirmEvent | null>(null);
 
+  // Refs for accumulating HITL confirm stream events into a reply message
+  const hitlReplyIdRef = useRef<string | null>(null);
+  const hitlAccTextRef = useRef('');
+  const hitlAccToolsRef = useRef<ToolEntry[]>([]);
+
   // Derive messages from the shared cache, keyed by agentId + sessionKey.
   const ck = buildCacheKey(agentId, sessionKey);
   const messages = chatState.sessions[ck] ?? [];
@@ -480,12 +490,10 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     [busy, restoring],
   );
 
-  async function handleSend() {
+  async function handleSend(text: string, sentAttachments?: AttachmentPayload[]) {
     if (!canSend) return;
-    // Read text/attachments that Composer stored on the ref before clearing
-    const el = inputRef.current as unknown as { _raw?: string; _atts?: AttachmentPayload[] } | null;
-    const text = (el?._raw ?? '').trim();
-    const sentAttachments = el?._atts?.length ? [...el._atts] : undefined;
+    text = text.trim();
+    if (!text && (!sentAttachments || sentAttachments.length === 0)) return;
     setBusy(true);
     const userMsg: Message = {
       id: nextId(), role: 'user', text, tools: [],
@@ -526,7 +534,8 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
         } else if (evt.type === 'tool_result') {
           dispatch({
             type: 'TOOL_RESULT', cacheKey: ck, messageId: replyMsg.id,
-            toolName: evt.toolName ?? 'tool', toolResult: evt.toolResult ?? '',
+            toolName: evt.toolName ?? 'tool',
+            toolResult: extractToolResultText(evt.toolResult ?? ''),
           });
         } else if (evt.type === 'thinking_start') {
           if (evt.blockId) {
@@ -646,6 +655,93 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
     })();
   }
 
+  /**
+   * Handles SSE events from the HITL confirm stream (HitlConfirmDialog).
+   * Builds a reply message in ChatStore just like handleSend() does for the
+   * main chat stream.
+   */
+  function handleConfirmStreamEvent(evt: ChatEvent) {
+    // Lazily create the assistant reply message on first event
+    if (!hitlReplyIdRef.current) {
+      const id = nextId();
+      hitlReplyIdRef.current = id;
+      dispatch({
+        type: 'APPEND_MESSAGES', cacheKey: ck,
+        messages: [{ id, role: 'assistant', text: '', tools: [], pending: true }],
+      });
+    }
+    const replyId = hitlReplyIdRef.current;
+
+    if (evt.type === 'token') {
+      hitlAccTextRef.current += evt.data ?? '';
+      dispatch({
+        type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyId,
+        patch: { text: hitlAccTextRef.current },
+      });
+    } else if (evt.type === 'tool_call') {
+      const entry: ToolEntry = {
+        id: `${evt.toolName ?? 'tool'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: evt.toolName ?? 'tool',
+        input: evt.toolInput,
+      };
+      hitlAccToolsRef.current = [...hitlAccToolsRef.current, entry];
+      dispatch({
+        type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyId,
+        patch: { tools: hitlAccToolsRef.current },
+      });
+    } else if (evt.type === 'tool_result') {
+      dispatch({
+        type: 'TOOL_RESULT', cacheKey: ck, messageId: replyId,
+        toolName: evt.toolName ?? 'tool',
+        toolResult: extractToolResultText(evt.toolResult ?? ''),
+      });
+    } else if (evt.type === 'thinking_start' && evt.blockId) {
+      dispatch({ type: 'THINKING_START', cacheKey: ck, messageId: replyId, blockId: evt.blockId });
+    } else if (evt.type === 'thinking_delta' && evt.blockId && evt.delta) {
+      dispatch({ type: 'THINKING_DELTA', cacheKey: ck, messageId: replyId, blockId: evt.blockId, delta: evt.delta });
+    } else if (evt.type === 'thinking_end' && evt.blockId) {
+      dispatch({ type: 'THINKING_END', cacheKey: ck, messageId: replyId, blockId: evt.blockId });
+    } else if (evt.type === 'done') {
+      dispatch({
+        type: 'UPDATE_MESSAGE', cacheKey: ck, messageId: replyId,
+        patch: { pending: false },
+      });
+      if (evt.sessionKey) {
+        setSessionKey(evt.sessionKey);
+        persistSession(evt.sessionKey);
+        const next = new URLSearchParams(searchParams);
+        if (next.get('session') !== evt.sessionKey) {
+          next.set('session', evt.sessionKey);
+          setSearchParams(next, { replace: true });
+        }
+      }
+      // Reset HITL accumulators for next HITL round
+      hitlReplyIdRef.current = null;
+      hitlAccTextRef.current = '';
+      hitlAccToolsRef.current = [];
+    } else if (evt.type === 'plan_created' && evt.planJson) {
+      try {
+        const plan: TaskPlan = JSON.parse(evt.planJson);
+        planDispatch({ type: 'PLAN_CREATED', plan });
+      } catch { /* ignore parse error */ }
+    } else if (evt.type === 'plan_status_changed' && evt.planId && evt.stepId && evt.newStatus) {
+      planDispatch({
+        type: 'PLAN_STATUS_CHANGED', planId: evt.planId, stepId: evt.stepId,
+        stepTitle: evt.stepTitle ?? '', newStatus: evt.newStatus as StepStatus,
+      });
+    } else if (evt.type === 'plan_completed' && evt.planId) {
+      planDispatch({ type: 'PLAN_COMPLETED', planId: evt.planId, summary: evt.summary ?? '' });
+    } else if (evt.type === 'hitl_require_confirm') {
+      // Nested HITL — close current dialog, show new one
+      setHitlPending({
+        type: 'hitl_require_confirm',
+        replyId: evt.replyId,
+        toolNames: evt.toolNames,
+        toolCallsJson: evt.toolCallsJson,
+      });
+    }
+  }
+
   return (
     <div style={S.root}>
       <div style={S.header}>
@@ -704,6 +800,7 @@ export default function ChatPanel({ agentId }: { agentId: string }) {
           agentId={agentId}
           sessionKey={sessionKey}
           event={hitlPending}
+          onStreamEvent={handleConfirmStreamEvent}
           onResolved={() => setHitlPending(null)}
         />
       )}

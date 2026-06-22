@@ -16,6 +16,7 @@
 package io.agentscope.claw2.web.mcp;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
 
 /**
  * MCP 服务器运行时状态信息（REST API 响应 DTO）。
@@ -27,8 +28,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param status    当前连接状态
  * @param transport 传输类型（stdio / sse / http / streamable-http）
  * @param url       连接地址（HTTP 类传输）或命令（stdio 传输）
- * @param toolCount 已注册的工具数量（连接成功时有效，否则为 0）
- * @param error     错误信息（仅在 {@link McpServerStatus#ERROR} 状态下有值）
+ * @param toolCount     已注册的工具数量（连接成功时有效，否则为 0）
+ * @param error         错误信息（仅在 {@link McpServerStatus#ERROR} 状态下有值）
+ * @param readOnlyTools 本地配置的只读工具列表（跳过人机交互确认），来自 tools.json readOnlyTools 字段
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record McpServerInfo(
@@ -37,4 +39,5 @@ public record McpServerInfo(
         String transport,
         String url,
         int toolCount,
-        String error) {}
+        String error,
+        List<String> readOnlyTools) {}

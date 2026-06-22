@@ -76,12 +76,17 @@ public final class McpServerRegistrar {
         if (enableTools != null && !enableTools.isEmpty()) {
             reg.enableTools(enableTools);
         }
+        List<String> readOnlyTools = cfg.getReadOnlyTools();
+        if (readOnlyTools != null && !readOnlyTools.isEmpty()) {
+            reg.readOnlyTools(readOnlyTools);
+        }
         reg.apply();
         log.info(
-                "Registered MCP server '{}' (transport={}, enableTools={}).",
+                "Registered MCP server '{}' (transport={}, enableTools={}, readOnlyTools={}).",
                 name,
                 cfg.getTransport(),
-                enableTools);
+                enableTools,
+                readOnlyTools);
     }
 
     private static McpClientWrapper buildClient(String name, McpServerConfig cfg) {

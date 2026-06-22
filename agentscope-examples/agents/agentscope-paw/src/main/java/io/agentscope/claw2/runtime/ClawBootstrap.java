@@ -33,6 +33,7 @@ import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ExecutionConfig;
 import io.agentscope.core.skill.AgentSkill;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
+import io.agentscope.core.skill.repository.FileSystemSkillRepository;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.ChannelManager;
@@ -422,6 +423,13 @@ public final class ClawBootstrap {
                             : defaultAgentWorkspace(clawHome, agentId);
             b.workspace(workspace);
 
+            // Auto-register workspace/skills/ as skill repository so skills (e.g. pdf-reading)
+            // are discoverable without explicit agentscope.json configuration.
+            Path wsSkills = workspace.resolve("skills");
+            if (Files.isDirectory(wsSkills)) {
+                b.skillRepository(new FileSystemSkillRepository(wsSkills));
+            }
+
             if (e.getMaxIters() != null) {
                 b.maxIters(e.getMaxIters());
             }
@@ -442,7 +450,13 @@ public final class ClawBootstrap {
                 b.name(e.getIdentity().getName());
             }
         } else {
-            b.workspace(defaultAgentWorkspace(clawHome, agentId));
+            Path ws = defaultAgentWorkspace(clawHome, agentId);
+            b.workspace(ws);
+            // Auto-register workspace/skills/ for default agents too
+            Path wsSkills = ws.resolve("skills");
+            if (Files.isDirectory(wsSkills)) {
+                b.skillRepository(new FileSystemSkillRepository(wsSkills));
+            }
         }
     }
 
@@ -460,23 +474,24 @@ public final class ClawBootstrap {
      * when the input token count exceeds the model's limit.
      */
     static void applyPawDefaults(HarnessAgent.Builder b) {
-        // Compaction: summarize conversation when estimated tokens exceed 100K.
-        // DeepSeek-V3.2 via SiliconFlow has a 163,840 token limit; 100K leaves ~60K headroom
-        // for system prompt + tool definitions + output tokens.
+        // Compaction: summarize conversation when estimated tokens exceed 50K.
+        // Reduced from 100K to prevent model timeouts with context-heavy models (e.g. DeepSeek-V3.2).
+        // 50K leaves ~110K headroom for DeepSeek-V3.2's 163,840 token limit, accounting for
+        // system prompt + tool definitions + output tokens.
         b.compaction(
                 CompactionConfig.builder()
-                        .triggerTokens(100_000)
-                        .triggerMessages(50)
+                        .triggerTokens(50_000)
+                        .triggerMessages(30)
                         .keepMessages(20)
                         .truncateArgs(CompactionConfig.TruncateArgsConfig.builder().build())
                         .build());
 
         // Tool result eviction: replace oversized tool outputs with a placeholder + file path.
-        // 40,000 chars ≈ 10K tokens at ~4 chars/token. Prevents single tool calls from
-        // dominating the context window.
+        // Reduced from 40K to 20K chars (~5K tokens) to keep context lean and prevent single
+        // tool calls from dominating the context window.
         b.toolResultEviction(
                 ToolResultEvictionConfig.builder()
-                        .maxResultChars(40_000)
+                        .maxResultChars(20_000)
                         .previewChars(1_000)
                         .build());
 

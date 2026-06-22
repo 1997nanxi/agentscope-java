@@ -102,7 +102,7 @@ builder:
   #    Set DASHSCOPE_API_KEY env var or override api-key below.
   #
   openai:
-    api-key: ${BUILDER_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
+    api-key: ${BUILDER_API_KEY:}
     base-url: ${BUILDER_BASE_URL:https://api.siliconflow.cn/v1}
     model-name: ${BUILDER_MODEL_NAME:deepseek-ai/DeepSeek-V3.2}
     stream: true

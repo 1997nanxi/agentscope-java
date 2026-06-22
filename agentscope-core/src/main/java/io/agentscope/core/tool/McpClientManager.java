@@ -132,6 +132,30 @@ class McpClientManager {
             List<String> disableTools,
             String groupName,
             Map<String, Map<String, Object>> presetParametersMapping) {
+        return registerMcpClient(
+                mcpClientWrapper, enableTools, disableTools, groupName, presetParametersMapping, null);
+    }
+
+    /**
+     * Registers an MCP client with tool filtering, group assignment, preset parameters, and a local
+     * read-only override list.
+     *
+     * @param mcpClientWrapper the MCP client wrapper
+     * @param enableTools list of tool names to enable (null means enable all)
+     * @param disableTools list of tool names to disable (null means disable none)
+     * @param groupName the group name to assign MCP tools to
+     * @param presetParametersMapping map from tool name to preset parameters for that tool
+     * @param readOnlyTools tool names to treat as read-only regardless of server annotations
+     *     (null means rely solely on server-provided readOnlyHint)
+     * @return Mono that completes when registration is finished
+     */
+    Mono<Void> registerMcpClient(
+            McpClientWrapper mcpClientWrapper,
+            List<String> enableTools,
+            List<String> disableTools,
+            String groupName,
+            Map<String, Map<String, Object>> presetParametersMapping,
+            List<String> readOnlyTools) {
 
         if (mcpClientWrapper == null) {
             return Mono.error(new IllegalArgumentException("MCP client wrapper cannot be null"));
@@ -168,9 +192,11 @@ class McpClientManager {
                                             : null;
 
                             boolean readOnly =
-                                    mcpTool.annotations() != null
-                                            && Boolean.TRUE.equals(
-                                                    mcpTool.annotations().readOnlyHint());
+                                    (mcpTool.annotations() != null
+                                                    && Boolean.TRUE.equals(
+                                                            mcpTool.annotations().readOnlyHint()))
+                                            || (readOnlyTools != null
+                                                    && readOnlyTools.contains(mcpTool.name()));
 
                             McpTool agentTool =
                                     new McpTool(

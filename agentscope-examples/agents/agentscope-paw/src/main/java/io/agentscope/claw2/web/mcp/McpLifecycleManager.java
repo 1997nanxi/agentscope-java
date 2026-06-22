@@ -125,7 +125,8 @@ public class McpLifecycleManager {
                         config.getTransport(),
                         displayUrl(config),
                         0,
-                        null));
+                        null,
+                        config.getReadOnlyTools()));
             }
         }
 
@@ -786,7 +787,8 @@ public class McpLifecycleManager {
                 entry.config() != null ? entry.config().getTransport() : null,
                 entry.config() != null ? displayUrl(entry.config()) : null,
                 entry.toolCount(),
-                entry.error());
+                entry.error(),
+                entry.config() != null ? entry.config().getReadOnlyTools() : null);
     }
 
     /** 获取服务器的展示地址（HTTP 类显示 URL，stdio 显示 command） */

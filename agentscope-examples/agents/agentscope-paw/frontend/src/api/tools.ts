@@ -25,6 +25,7 @@ export interface McpServerConfig {
   headers?: Record<string, string>;
   queryParams?: Record<string, string>;
   enableTools?: string[];
+  readOnlyTools?: string[];
   timeout?: string; // ISO-8601 duration, e.g. "PT30S"
 }
 
@@ -115,6 +116,7 @@ export interface McpServerInfo {
   url?: string;
   toolCount: number;
   error?: string;
+  readOnlyTools?: string[];
 }
 
 /** MCP 连接测试结果（对应后端 TestConnectionResult record） */

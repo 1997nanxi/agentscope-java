@@ -70,8 +70,14 @@ public final class SkillRuntime {
     public void install(SkillCatalog catalog, Toolkit toolkit) {
         catalogRef.set(catalog != null ? catalog : SkillCatalog.empty());
         if (toolkit == null) {
+            log.warn("[skill-rt] install called with null toolkit — tool NOT registered");
             return;
         }
+        log.info(
+                "[skill-rt] install: toolkit@{}, toolInstalled={}, catalogSize={}",
+                System.identityHashCode(toolkit),
+                toolInstalled.get(),
+                catalog != null ? catalog.all().size() : 0);
         if (toolInstalled.compareAndSet(false, true)) {
             try {
                 AgentTool existing = toolkit.getTool(SkillLoadTool.TOOL_NAME);
@@ -79,12 +85,23 @@ public final class SkillRuntime {
                     toolkit.removeTool(SkillLoadTool.TOOL_NAME);
                 }
                 toolkit.registerAgentTool(loadTool);
+                log.info(
+                        "[skill-rt] {} registered on toolkit@{}; toolNames contains: {}",
+                        SkillLoadTool.TOOL_NAME,
+                        System.identityHashCode(toolkit),
+                        toolkit.getToolNames().contains(SkillLoadTool.TOOL_NAME));
             } catch (Exception e) {
                 // Don't permanently latch installed=true if the registration failed: allow a
                 // retry on the next call.
                 toolInstalled.set(false);
                 log.warn("Failed to register {}: {}", SkillLoadTool.TOOL_NAME, e.getMessage());
             }
+        } else {
+            log.info(
+                    "[skill-rt] tool already installed (skipping registerAgentTool); "
+                            + "toolkit@{} has tool: {}",
+                    System.identityHashCode(toolkit),
+                    toolkit.getToolNames().contains(SkillLoadTool.TOOL_NAME));
         }
     }
 

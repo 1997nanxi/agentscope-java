@@ -1,0 +1,41 @@
+server:
+  port: 8080
+
+fund-review:
+  # MCP Python server — points to ReportReview project
+  mcp-server:
+    command: python3
+    args:
+      - scripts/mcp_server.py
+    # Working directory for the MCP subprocess
+    work-dir: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}
+    env:
+      REVIEW_MARKET_JSON: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/基金信披文件示例/V1/2024年第三季度报告_market.json
+      REVIEW_PROJECT_DIR: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}
+
+  # Paths to input files (relative to work-dir or absolute)
+  paths:
+    rules: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/rules_template.json
+    section-text: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/基金信披文件示例/V1/2024年第三季度报告_section_text.json
+    market: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/基金信披文件示例/V1/2024年第三季度报告_market.json
+
+  # LLM configuration (dashscope | openai | deepseek)
+  llm:
+    provider: deepseek
+    api-key: sk-abd33810494a49108cd6ced2457696ea
+    model: deepseek-chat
+    base-url: https://api.deepseek.com
+
+  # 可审核报告目录（自然语言模式的报告标识映射）
+  reports:
+    - id: "V1/2024年第三季度"
+      docx-path: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/基金信披文件示例/V1/2024年第三季度报告.docx
+      excel-path: ${REVIEW_PROJECT_DIR:/Users/nxl/Desktop/HTF工作文件/2026年度/信披AI/ReportReview}/基金信披文件示例/V1/申万&中信.xlsx
+      start-date: "2024-07-01"
+      end-date: "2024-09-30"
+      excel-only: true
+
+logging:
+  level:
+    io.agentscope: INFO
+    io.agentscope.fundreview: DEBUG

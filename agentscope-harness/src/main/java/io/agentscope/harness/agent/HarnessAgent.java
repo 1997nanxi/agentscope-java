@@ -926,6 +926,9 @@ public class HarnessAgent implements Agent, AutoCloseable {
 
         ToolsConfig toolsConfigOverride;
 
+        /** Extra tool names to deny, merged into ToolsConfig.deny at build time. */
+        List<String> extraToolDeny;
+
         SandboxFilesystemSpec sandboxFilesystemSpec;
         RemoteFilesystemSpec remoteFilesystemSpec;
         LocalFilesystemSpec localFilesystemSpec;
@@ -1391,6 +1394,17 @@ public class HarnessAgent implements Agent, AutoCloseable {
         /** Programmatic override for {@code workspace/tools.json}. */
         public Builder toolsConfig(ToolsConfig toolsConfig) {
             this.toolsConfigOverride = toolsConfig;
+            return this;
+        }
+
+        /**
+         * Additional tool names to deny, merged into the resolved {@link ToolsConfig}'s deny list
+         * before {@link ToolFilter#apply} runs. Deny always wins — these tools are removed even if
+         * they appear in the allow list or are MCP tools. Useful for programmatically excluding
+         * noisy or context-heavy MCP tools without editing the workspace {@code tools.json}.
+         */
+        public Builder extraToolDeny(List<String> toolNames) {
+            this.extraToolDeny = toolNames != null ? List.copyOf(toolNames) : List.of();
             return this;
         }
 
@@ -2042,7 +2056,36 @@ public class HarnessAgent implements Agent, AutoCloseable {
 
             // ---- Apply tools.json allow/deny filter ----
             if (resolvedToolsConfig != null) {
+                // Merge programmatic extraToolDeny into the resolved config's deny list.
+                // This allows application-level code to exclude tools (e.g. heavy MCP tools)
+                // without requiring the user to edit workspace/tools.json.
+                if (extraToolDeny != null && !extraToolDeny.isEmpty()) {
+                    List<String> merged = new java.util.ArrayList<>(
+                            resolvedToolsConfig.getDeny() != null
+                                    ? resolvedToolsConfig.getDeny()
+                                    : List.of());
+                    for (String name : extraToolDeny) {
+                        if (!merged.contains(name)) {
+                            merged.add(name);
+                        }
+                    }
+                    resolvedToolsConfig.setDeny(merged);
+                    log.info(
+                            "Merged {} extraToolDeny entries into deny list (total: {})",
+                            extraToolDeny.size(),
+                            merged.size());
+                }
                 ToolFilter.apply(agentToolkit, resolvedToolsConfig);
+            } else if (extraToolDeny != null && !extraToolDeny.isEmpty()) {
+                // No tools.json but extraToolDeny set — apply deny directly on toolkit.
+                for (String name : extraToolDeny) {
+                    if (agentToolkit.getTool(name) != null) {
+                        agentToolkit.removeTool(name);
+                    }
+                }
+                log.info(
+                        "No tools.json; removed {} extraToolDeny tools directly from toolkit",
+                        extraToolDeny.size());
             }
 
             log.info(

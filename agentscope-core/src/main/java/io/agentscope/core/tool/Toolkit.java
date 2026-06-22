@@ -822,6 +822,7 @@ public class Toolkit {
         private ExtendedModel extendedModel;
         private List<String> enableTools;
         private List<String> disableTools;
+        private List<String> readOnlyTools;
 
         private ToolRegistration(Toolkit toolkit) {
             this.toolkit = toolkit;
@@ -957,6 +958,24 @@ public class Toolkit {
         }
 
         /**
+         * Set the list of tool names to treat as read-only regardless of the MCP server's
+         * {@code readOnlyHint} annotation.
+         *
+         * <p>Tools in this list skip the human-in-the-loop permission check, enabling automatic
+         * execution for known-safe operations. This is a local override for MCP servers that do
+         * not provide {@code readOnlyHint} annotations.
+         *
+         * <p>Only applicable when using mcpClient().
+         *
+         * @param readOnlyTools List of tool names to treat as read-only
+         * @return This builder for chaining
+         */
+        public ToolRegistration readOnlyTools(List<String> readOnlyTools) {
+            this.readOnlyTools = readOnlyTools;
+            return this;
+        }
+
+        /**
          * Set the tool group name.
          *
          * @param groupName The group name (null for ungrouped)
@@ -1040,7 +1059,8 @@ public class Toolkit {
                                 enableTools,
                                 disableTools,
                                 groupName,
-                                presetParameters)
+                                presetParameters,
+                                readOnlyTools)
                         .block();
             } else if (subAgentProvider != null) {
                 SubAgentTool subAgentTool = new SubAgentTool(subAgentProvider, subAgentConfig);

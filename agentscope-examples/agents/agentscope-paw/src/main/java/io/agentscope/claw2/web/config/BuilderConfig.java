@@ -22,6 +22,7 @@ import io.agentscope.claw2.web.toolbus.ThinkingEventBus;
 import io.agentscope.claw2.web.toolbus.ToolEventBus;
 import io.agentscope.claw2.web.toolbus.ToolNotificationMiddleware;
 import io.agentscope.core.model.DashScopeChatModel;
+import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.OpenAIChatModel;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
@@ -31,6 +32,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +42,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import io.agentscope.core.model.ExecutionConfig;
+import java.time.Duration;
 
 /**
  * Spring Boot configuration for agentscope-claw — the local single-user assistant.
@@ -97,6 +103,26 @@ public class BuilderConfig {
 
     @Value("${claw.openai.endpoint-path:}")
     private String openaiEndpointPath;
+    @Value("${claw.openai.execution-config.max-attempts:6}")
+    private int execMaxAttempts;
+
+    @Value("${claw.openai.execution-config.initial-backoff:PT5S}")
+    private String execInitialBackoff;
+
+    @Value("${claw.openai.execution-config.max-backoff:PT60S}")
+    private String execMaxBackoff;
+
+    @Value("${claw.openai.execution-config.timeout:PT5M}")
+    private String execTimeout;
+
+    /**
+     * Comma-separated list of tool names to deny for all agents. Deny always wins — these tools
+     * are removed even if they appear in the allow list or are MCP tools. Useful for excluding
+     * heavy MCP tools (e.g. baidu-map) that inflate context size and may cause LLM hallucination.
+     * Each denied tool saves ~600-1700 tokens of context window.
+     */
+    @Value("${claw.mcp-tool-deny:}")
+    private String mcpToolDeny;
 
     @Value("${claw.agent.name:claw}")
     private String agentName;
@@ -169,6 +195,17 @@ public class BuilderConfig {
         if (openaiEndpointPath != null && !openaiEndpointPath.isBlank()) {
             builder.endpointPath(openaiEndpointPath);
         }
+        GenerateOptions execOptions =
+                GenerateOptions.builder()
+                        .executionConfig(
+                                ExecutionConfig.builder()
+                                        .maxAttempts(execMaxAttempts)
+                                        .initialBackoff(Duration.parse(execInitialBackoff))
+                                        .maxBackoff(Duration.parse(execMaxBackoff))
+                                        .timeout(Duration.parse(execTimeout))
+                                        .build())
+                        .build();
+        builder.generateOptions(execOptions);
         return builder.build();
     }
 
@@ -237,6 +274,15 @@ public class BuilderConfig {
         }
 
         builder.configureAllAgents(b -> b.middleware(new ToolNotificationMiddleware(toolEventBus)));
+
+        // Apply programmatic MCP tool deny list from claw.mcp-tool-deny property.
+        // Each denied tool saves ~600-1700 tokens of context window, reducing the risk of
+        // model timeouts and LLM tool-name hallucination.
+        List<String> denyList = parseMcpToolDeny(mcpToolDeny);
+        if (!denyList.isEmpty()) {
+            log.info("MCP tool deny list active: {} tools will be excluded from all agents", denyList.size());
+            builder.configureAllAgents(b -> b.extraToolDeny(denyList));
+        }
 
         ClawBootstrap bootstrap = builder.build();
 
@@ -336,5 +382,19 @@ public class BuilderConfig {
         log.info("Auto-generated agent config at {}", configFile);
 
         WorkspaceScaffolder.scaffold(defaultWorkspace, agentName, agentSysPrompt);
+    }
+
+    /**
+     * Parses a comma-separated tool deny list from the {@code claw.mcp-tool-deny} Spring property.
+     * Trims whitespace, drops blank entries. Returns an empty list when the property is blank.
+     */
+    private static List<String> parseMcpToolDeny(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
     }
 }

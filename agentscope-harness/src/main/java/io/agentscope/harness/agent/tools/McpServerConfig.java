@@ -76,6 +76,14 @@ public class McpServerConfig {
     @JsonProperty("enableTools")
     private List<String> enableTools;
 
+    /**
+     * Optional list of tool names that should be treated as read-only regardless of the server's
+     * {@code readOnlyHint} annotation. Tools in this list skip the human-in-the-loop permission
+     * check, enabling automatic execution for known-safe operations.
+     */
+    @JsonProperty("readOnlyTools")
+    private List<String> readOnlyTools;
+
     /** ISO-8601 duration for per-request timeout. {@code null} keeps the builder default. */
     @JsonProperty("timeout")
     private Duration timeout;
@@ -146,6 +154,14 @@ public class McpServerConfig {
 
     public void setEnableTools(List<String> enableTools) {
         this.enableTools = enableTools;
+    }
+
+    public List<String> getReadOnlyTools() {
+        return readOnlyTools;
+    }
+
+    public void setReadOnlyTools(List<String> readOnlyTools) {
+        this.readOnlyTools = readOnlyTools;
     }
 
     public Duration getTimeout() {

@@ -27,6 +27,17 @@ spring:
 # --------------------------------------------------------------------------
 claw:
   home: ${CLAW_HOME:#{systemProperties['user.home']}/.agentscope/claw}
+  #mcp:
+    #hitl-enabled: false   # 默认关闭，所有MCP工具免确认
+    # hitl-enabled: true  # 开启后，仅 readOnlyTools 列表中的免确认
+
+  # ---- MCP tool deny list ----
+  # Comma-separated tool names to exclude from ALL agents. Deny always wins —
+  # these tools are removed even if they appear in tools.json allow-list or are
+  # MCP tools. Each denied tool saves ~600-1700 tokens of context window,
+  # reducing model timeout risk and LLM tool-name hallucination.
+  # Set to empty string to allow all MCP tools.
+  mcp-tool-deny: ${CLAW_MCP_TOOL_DENY:map_directions,map_directions_matrix,map_district_search,map_geocode,map_geoconv,map_ip_location,map_mark,map_place_details,map_reverse_geocode,map_road_traffic,map_search_places,map_search_pro,map_uri,map_weather}
 
   # ---- Model provider (choose ONE of the following) ----
   #
@@ -39,12 +50,17 @@ claw:
   # 2) DashScope (Alibaba Cloud / 通义千问)
   #    Set DASHSCOPE_API_KEY env var or override api-key below.
   # deepseek-ai/DeepSeek-V3.2  Qwen/Qwen3.5-35B-A3B
-  # deepseek-ai/DeepSeek-R1  Qwen/Qwen3.6-27B
+  # deepseek-ai/DeepSeek-R1  Qwen/Qwen3.6-27B deepseek-ai/DeepSeek-V4-Pro
   openai:
-    api-key: ${AGENTSCOPE_PAW_API_KEY:sk-bexvyxtlwjxkjmbsquqprogmqrxfccehvvjzqpdmiawduvjv}
+    api-key: ${AGENTSCOPE_PAW_API_KEY:}
     base-url: ${AGENTSCOPE_PAW_BASE_URL:https://api.siliconflow.cn/v1}
-    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:zai-org/GLM-4.5V}
+    model-name: ${AGENTSCOPE_PAW_MODEL_NAME:deepseek-ai/DeepSeek-R1}
     stream: true
+    execution-config:
+      max-attempts: ${AGENTSCOPE_PAW_MAX_ATTEMPTS:6}
+      initial-backoff: ${AGENTSCOPE_PAW_INITIAL_BACKOFF:PT5S}
+      max-backoff: ${AGENTSCOPE_PAW_MAX_BACKOFF:PT60S}
+      timeout: ${AGENTSCOPE_PAW_TIMEOUT:PT5M}
     # endpoint-path is optional; override only if the provider uses a
     # non-standard path (e.g. /v4/chat/completions). Leave blank for default.
     endpoint-path: ${AGENTSCOPE_PAW_ENDPOINT_PATH:}

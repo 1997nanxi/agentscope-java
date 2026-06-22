@@ -416,6 +416,25 @@ function McpServerCard({ server, onRemove, onReconnect }: CardProps) {
         <div style={{ ...S.cardDesc, fontSize: '0.76rem' }}>
           状态: <b>{statusLabel(server.status)}</b>
         </div>
+        {server.readOnlyTools && server.readOnlyTools.length > 0 && (
+          <div style={{ ...S.cardDesc, fontSize: '0.76rem', marginTop: 4 }}>
+            <span
+              style={{
+                display: 'inline-block',
+                padding: '1px 5px',
+                background: '#fef3c7',
+                color: '#92400e',
+                borderRadius: 3,
+                fontSize: '0.7rem',
+                fontWeight: 600,
+                marginRight: 4,
+              }}
+            >
+              免确认
+            </span>
+            {server.readOnlyTools.join(', ')}
+          </div>
+        )}
       </div>
 
       {/* 操作按钮 */}
@@ -457,6 +476,7 @@ function McpAddServerForm({ agentId, onCancel, onSuccess }: AddFormProps) {
   const [url, setUrl] = useState('');
   const [command, setCommand] = useState('');
   const [headerJson, setHeaderJson] = useState('');
+  const [readOnlyToolsStr, setReadOnlyToolsStr] = useState('');
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<McpTestResult | null>(null);
@@ -477,6 +497,14 @@ function McpAddServerForm({ agentId, onCancel, onSuccess }: AddFormProps) {
       } catch {
         // 忽略，提交时会报错
       }
+    }
+    // 解析 readOnlyTools（逗号分隔）
+    const roTools = readOnlyToolsStr
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (roTools.length > 0) {
+      config.readOnlyTools = roTools;
     }
     return config;
   }
@@ -582,6 +610,21 @@ function McpAddServerForm({ agentId, onCancel, onSuccess }: AddFormProps) {
           onChange={(e) => setHeaderJson(e.target.value)}
           disabled={busy}
           placeholder='{"Authorization": "Bearer xxx"}'
+        />
+
+        {/* ReadOnlyTools（可选） */}
+        <label style={S.formLabel}>
+          免确认工具{' '}
+          <span style={{ fontWeight: 400, color: '#94a3b8' }}>
+            （可选，逗号分隔的工具名列表，列出的工具跳过人机交互确认）
+          </span>
+        </label>
+        <input
+          style={S.formInput}
+          value={readOnlyToolsStr}
+          onChange={(e) => setReadOnlyToolsStr(e.target.value)}
+          disabled={busy}
+          placeholder="map_weather, map_geocode, map_search_places"
         />
 
         {/* 连接测试结果 */}

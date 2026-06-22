@@ -15,6 +15,7 @@
  */
 package io.agentscope.harness.agent.middleware;
 
+import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.middleware.MiddlewareBase;
@@ -142,15 +143,39 @@ public class HarnessSkillMiddleware implements MiddlewareBase {
             ctx = RuntimeContext.empty();
         }
 
+        // Resolve the agent's actual toolkit at runtime. ReActAgent.Builder.build() performs a
+        // second deep-copy of the toolkit, so the copy captured in the constructor may differ
+        // from the one the agent actually uses. Registering tools on the wrong copy is silently
+        // invisible — the system prompt mentions load_skill_through_path but the LLM cannot call it.
+        Toolkit effectiveToolkit = this.toolkit;
+        boolean toolkitSwitched = false;
+        if (agent instanceof ReActAgent raa) {
+            Toolkit agentTk = raa.getToolkit();
+            if (agentTk != null) {
+                toolkitSwitched = (agentTk != this.toolkit);
+                effectiveToolkit = agentTk;
+            }
+        }
+        log.info(
+                "[skill-mw] onSystemPrompt: agent={}, toolkitSwitched={}, "
+                        + "ctorToolkit@{}, agentToolkit@{}, repos={}",
+                agent.getClass().getSimpleName(),
+                toolkitSwitched,
+                System.identityHashCode(this.toolkit),
+                System.identityHashCode(effectiveToolkit),
+                repositories.size());
+
         Map<String, RepoBound> merged = mergeRepositories(ctx);
         if (merged.isEmpty()) {
-            runtime.install(SkillCatalog.empty(), toolkit);
+            log.info("[skill-mw] no skills merged — installing empty catalog");
+            runtime.install(SkillCatalog.empty(), effectiveToolkit);
             return Mono.just(currentPrompt);
         }
 
         List<RepoBound> visible = applyVisibility(merged.values(), ctx);
         if (visible.isEmpty()) {
-            runtime.install(SkillCatalog.empty(), toolkit);
+            log.info("[skill-mw] no skills visible after filter — installing empty catalog");
+            runtime.install(SkillCatalog.empty(), effectiveToolkit);
             return Mono.just(currentPrompt);
         }
 
@@ -176,7 +201,12 @@ public class HarnessSkillMiddleware implements MiddlewareBase {
         }
 
         SkillCatalog catalog = SkillCatalog.of(entries);
-        runtime.install(catalog, toolkit);
+        runtime.install(catalog, effectiveToolkit);
+        log.info(
+                "[skill-mw] installed {} skill(s) on toolkit@{}; tool registered: {}",
+                catalog.all().size(),
+                System.identityHashCode(effectiveToolkit),
+                effectiveToolkit.getToolNames().contains("load_skill_through_path"));
 
         SkillFilter effective =
                 builderFilter.overlay(ctx != null ? ctx.get(SkillFilter.class) : null);
